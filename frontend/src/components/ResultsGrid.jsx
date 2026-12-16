@@ -1,8 +1,7 @@
 import {useEffect, useRef} from "react";
-import {sceneKey} from "../sceneKey";
+import {isHidden, NO_MARKS} from "../avsView";
+import {teamHitLabel} from "../hints";
 import {SIGNAL_LABELS} from "../sources";
-
-const EMPTY_SET = new Set();
 
 // A gap between two scenes of an `A >> B` chain, not a position in the video, so it reads as a
 // duration ("+12s"), not as a timecode.
@@ -40,8 +39,7 @@ function ResultsGrid({
     onSelect,
     onOpenKeyframes,
     onExcludeVideo,
-    hiddenScenes = EMPTY_SET,
-    coveredVideos = EMPTY_SET,
+    marks = NO_MARKS,
 }) {
     const selectedRef = useRef(null);
 
@@ -55,12 +53,8 @@ function ResultsGrid({
         }
     }, [selectedResult]);
 
-    // Hide scenes already submitted in the AVS session (client-side safety net on
-    // top of the server filter; also covers scenes just submitted this session).
-    // Keyed by scene_id, so every keyframe of a submitted scene hides with it.
-    const visible = hiddenScenes.size
-        ? results.filter((r) => !hiddenScenes.has(sceneKey(r.scene_id)))
-        : results;
+    // Client-side on top of the server filter, for what was submitted since the search.
+    const visible = results.filter((r) => !isHidden(marks, r));
 
     if (visible.length === 0) {
         return null;
@@ -76,7 +70,8 @@ function ResultsGrid({
                 const anchorSelected = isSameScene(selectedResult, result);
                 const isSelected =
                     anchorSelected || partners.some((p) => isSameScene(selectedResult, p));
-                const isCovered = coveredVideos.has(result.video_id); // a keyframe from the same scene has already been submitted
+                const isCovered = marks.coveredVideos.has(result.video_id);
+                const teamHits = marks.teamHits.get(result.video_id);
                 // Not for a chain: the anchor's own signals explain why *it* matched, which says nothing about why the sequence did
                 const found = partners.length
                     ? []
@@ -87,7 +82,7 @@ function ResultsGrid({
                         key={result.keyframe_id ?? `${result.video_id}_${result.scene_id}`}
                         ref={isSelected ? selectedRef : null}
                         data-keyframe-id={result.keyframe_id}
-                        className={`result-card ${isSelected ? "selected" : ""} ${isCovered ? "covered" : ""}`}
+                        className={`result-card ${isSelected ? "selected" : ""} ${isCovered ? "covered" : ""} ${teamHits ? "team-hit" : ""}`}
                         onClick={() => onSelect(result)}
                     >
                         <div className={`thumbnail-wrapper${partners.length && anchorSelected ? " temporal-active" : ""}`}>
@@ -100,7 +95,12 @@ function ResultsGrid({
                 {(result.score * 100).toFixed(0)}%
               </span>
                             <span className="rank-badge">{index + 1}</span>
-                            {isCovered && <span className="covered-badge" title="Video already has a correct hit">covered</span>}
+                            {isCovered && <span className="covered-badge" title="Video already submitted">covered</span>}
+                            {teamHits && (
+                                <span className="team-hit-badge" title="Submitted by your team, submit it too">
+                                    {teamHitLabel(teamHits)}
+                                </span>
+                            )}
                             <button
                                 className="keyframes-btn"
                                 title="Open all keyframes of this video in fullscreen"

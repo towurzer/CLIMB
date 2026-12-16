@@ -8,11 +8,12 @@ const expiryLabel = (ms) => {
 };
 
 /**
- * The AVS session: which scenes are hidden because someone already submitted them. In a team it is
+ * The AVS session: what was already submitted, and whether the teammates' submissions are
+ * highlighted or hidden (only for this operator). In a team it is
  * the team's session, and "New session" starts a fresh one for everybody (the next AVS task). The
  * code is shown so people next to each other can see they share it.
  */
-function AvsSessionBar({session, teamName, expiredCode, collabOffline, onNewSession, onLeave}) {
+function AvsSessionBar({session, teamName, expiredCode, collabOffline, viewMode, onToggleViewMode, onNewSession, onLeave}) {
     const [confirming, setConfirming] = useState(false);
 
     useEffect(() => setConfirming(false), [session?.code]);
@@ -41,6 +42,15 @@ function AvsSessionBar({session, teamName, expiredCode, collabOffline, onNewSess
                     <span className="avs-session-code" title="Session code: the same for everyone in it">
                         Session <strong>{session.code}</strong>
                     </span>
+                    <button
+                        className="avs-session-btn"
+                        onClick={onToggleViewMode}
+                        title={(viewMode === "highlight"
+                            ? "Videos you submitted are hidden, videos your teammates submitted are highlighted."
+                            : "Scenes anyone submitted are hidden, their videos are dimmed.") + " Click to switch, only for you."}
+                    >
+                        Mode: {viewMode}
+                    </button>
                     <span className="avs-session-stats">
                         {session.counts?.instances ?? 0} instances · {session.counts?.distinctVideos ?? 0} videos
                     </span>

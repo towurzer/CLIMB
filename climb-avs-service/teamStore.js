@@ -84,7 +84,11 @@ function newSession(team) {
     return team;
 }
 
-function addHint(team, {user, video_id, recording_id, keyframe_id, scene_id, keyframe_time_ms, note}) {
+/**
+ * A hint is sent by hand, or comes from a submission: then `result` is the DRES verdict and
+ * `session` the AVS session it was submitted in.
+ */
+function addHint(team, {user, video_id, recording_id, keyframe_id, scene_id, keyframe_time_ms, note, result}) {
     if (!video_id) return null;
     const hint = {
         id: crypto.randomBytes(8).toString('hex'),
@@ -95,7 +99,9 @@ function addHint(team, {user, video_id, recording_id, keyframe_id, scene_id, key
         keyframe_id: Number.isInteger(keyframe_id) ? keyframe_id : null,
         scene_id: Number.isInteger(scene_id) ? scene_id : null,
         keyframe_time_ms: Number.isFinite(keyframe_time_ms) ? keyframe_time_ms : null,
-        note: clip(note, MAX_NOTE) || null
+        note: clip(note, MAX_NOTE) || null,
+        result: clip(result, 20) || null,
+        session: result ? team.sessionCode : null
     };
     team.hints.push(hint);
     if (team.hints.length > MAX_HINTS) team.hints.splice(0, team.hints.length - MAX_HINTS);

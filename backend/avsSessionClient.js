@@ -256,5 +256,6 @@ module.exports = {
     join,
     record,
     health,
-    collabState
+    collabState,
+    defaultUser: USER
 };

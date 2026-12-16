@@ -16,6 +16,11 @@ const holdsVideo = (status) => status === "CORRECT" || status === "INDETERMINATE
 // INDETERMINATE means "DRES has not judged this yet". Everything else is a final answer.
 const isFinal = (status) => Boolean(status) && status !== "INDETERMINATE";
 
+// A known verdict is not replaced by "not judged yet", and CORRECT is never replaced: DRES ignores a
+// user's later submissions to a video they already have, and those come back as UNDECIDABLE.
+const keepsStatus = (known, incoming) =>
+    known === "CORRECT" || (isFinal(known) && !isFinal(incoming));
+
 function randomCode() {
     let code;
     do {
@@ -47,7 +52,9 @@ function createSession(name) {
         name: name || null,
         createdAt: now,
         lastActivity: now,
-        scenes: new Map() // scene_id -> { scene_id, video_id, start_frame, end_frame, status, user, ts }
+        // scene_id -> { scene_id, video_id, start_frame, end_frame, status, user, submissions, ts }
+        // submissions: [{user, status}], one per user. status and user are the scene as a whole.
+        scenes: new Map()
     };
     sessions.set(session.code, session);
     return session;
@@ -61,11 +68,13 @@ function recordScene(code, {scene_id, video_id, start_frame, end_frame, status, 
     const key = sceneKey(scene_id);
     const existing = session.scenes.get(key);
     const incoming = status || "INDETERMINATE";
+    const submitter = user || null;
 
-
-    if (existing && isFinal(existing.status) && !isFinal(incoming)) {
-        return true;
-    }
+    // DRES scores every user on their own, so each one's verdict is kept.
+    const submissions = existing?.submissions || [];
+    const before = submissions.find((s) => s.user === submitter);
+    const own = {user: submitter, status: keepsStatus(before?.status, incoming) ? before.status : incoming};
+    const keeps = keepsStatus(existing?.status, incoming);
 
     // Merge rather than replace.
     const pick = (next, prev) => (next === undefined || next === null ? prev : next);
@@ -75,8 +84,9 @@ function recordScene(code, {scene_id, video_id, start_frame, end_frame, status, 
         video_id: pick(video_id, existing?.video_id),
         start_frame: pick(start_frame, existing?.start_frame),
         end_frame: pick(end_frame, existing?.end_frame),
-        status: incoming,
-        user: pick(user, existing?.user) || null,
+        status: keeps ? existing.status : incoming,
+        user: (keeps ? existing.user : pick(user, existing?.user)) || null,
+        submissions: [...submissions.filter((s) => s !== before), own],
         ts: Date.now()
     });
     return true;
@@ -94,8 +104,8 @@ function recordSceneSafe(code, scene) {
 /**
  * Public snapshot for the frontend:
  *
- * - what to hide (scenes)
- * - what to dim (coveredVideos)
+ * - what was submitted, and by whom (scenes)
+ * - which videos have a submission that is not rejected (coveredVideos)
  * - the counter
  * - how long until this session idles out
  */
@@ -114,7 +124,8 @@ function serializeSession(session) {
             start_frame: s.start_frame,
             end_frame: s.end_frame,
             status: s.status,
-            user: s.user
+            user: s.user,
+            submissions: s.submissions
         })),
         coveredVideos,
         counts: {instances: scenes.length, distinctVideos},

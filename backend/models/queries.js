@@ -132,28 +132,6 @@ module.exports = {
     },
 
     /**
-     * Every clip of the recordings the given clips belong to.
-     *
-     * An MVK dive is cut into clips (median 27 s, up to 5 min), and a teammate's correct hit in one clip covers the
-     * whole dive, not just that clip. The AVS service only knows clips, so the widening happens
-     * here, on the way to the frontend. If the lookup fails the clips come back unchanged: dimming
-     * too little is better than the session view breaking.
-     */
-    expandToRecordings: async (videoIds = []) => {
-        if (!videoIds.length) return videoIds;
-        try {
-            const res = await pool.query(
-                `SELECT video_id FROM videos
-                 WHERE recording_id IN (SELECT recording_id FROM videos WHERE video_id = ANY ($1))`,
-                [videoIds]);
-            return [...new Set([...videoIds, ...res.rows.map((row) => row.video_id)])];
-        } catch (error) {
-            console.warn("Could not widen covered videos to their recordings:", error.message);
-            return videoIds;
-        }
-    },
-
-    /**
      * One entry per recording: an MVK dive is one card, not one per clip. Every other video is its
      * own recording. `video_id` is the recording's first clip, which opens the whole recording.
      */

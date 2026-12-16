@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 
 const queries = require('../models/queries');
-const avsClient = require('../avsSessionClient');
+const avsView = require('../avsView');
 const cache = require('../cache');
 
 // How deep a result set is fetched and cached. Paging then costs a Redis read instead of another search.
@@ -36,21 +36,9 @@ async function deepResults(kind, keyParts, fetcher) {
     return {payload, cached: false};
 }
 
-/**
- * Drop scenes already submitted in this AVS session, so nobody submits the same shot twice.
- *
- * Reads the local mirror and nothing else, meaning this is synchronous,
- * no network, no awaiting, the mirror gets pulled not asked every query.
- */
-function applyAvsFilter(results, avsSession) {
-    if (!avsSession) return results;
-    const session = avsClient.getMirror(avsSession);
-    if (!session) return results;
-    return results.filter((r) => {
-        const scene = session.scenes.get(avsClient.sceneKey(r.scene_id));
-        return !(scene && avsClient.holdsVideo(scene.status));
-    });
-}
+// avs_mode "highlight" or "hide" (the default), see avsView.filterResults.
+const applyAvsFilter = (results, req) =>
+    avsView.filterResults(results, req.query.avs_session, req.query.avs_mode);
 
 function paginate(results, page, perPage, offset = null) {
     const start = offset ?? (page - 1) * perPage;
@@ -86,7 +74,7 @@ const parseTextSearch = (req) => ({
 
 exports.searchVideos = async (req, res) => {
     try {
-        const {q, avs_session} = req.query;
+        const {q} = req.query;
         if (!q) return res.status(400).json({error: "Query parameter 'q' is required"});
 
         const {page, perPage, offset} = parsePaging(req);
@@ -98,7 +86,7 @@ exports.searchVideos = async (req, res) => {
             queries.searchByText(q, exclude, RESULT_DEPTH, sources, collection));
 
         // Anchors, for a sequence query -
-        const filtered = applyAvsFilter(payload.results, avs_session);
+        const filtered = applyAvsFilter(payload.results, req);
         const {page: pageResults, hasMore} = paginate(filtered, page, perPage, offset);
 
         console.log(`search q=${JSON.stringify(q)} page=${page} ${cached ? '(cached)' : '(fresh)'} ` +
@@ -133,7 +121,7 @@ exports.searchVideos = async (req, res) => {
  */
 exports.widenSearch = async (req, res) => {
     try {
-        const {q, avs_session, client} = req.query;
+        const {q, client} = req.query;
         if (!q) return res.status(400).json({error: "Query parameter 'q' is required"});
 
         const {exclude, sources, collection} = parseTextSearch(req);
@@ -141,7 +129,7 @@ exports.widenSearch = async (req, res) => {
         const before = await cache.get(key);
         const depth = before?.widen?.next_depth ?? null;
         if (depth === null) {
-            const total = before ? applyAvsFilter(before.results, avs_session).length : 0;
+            const total = before ? applyAvsFilter(before.results, req).length : 0;
             return res.status(200).json({added: 0, total, depth: null, next_depth: null});
         }
 
@@ -162,7 +150,7 @@ exports.widenSearch = async (req, res) => {
         console.log(`widen q=${JSON.stringify(q)} depth=${depth} -> +${fresh.length}/${payload.results.length}`);
         res.status(200).json({
             added: fresh.length,
-            total: applyAvsFilter(payload.results, avs_session).length,
+            total: applyAvsFilter(payload.results, req).length,
             depth,
             next_depth: rung.next_depth
         });
@@ -186,7 +174,7 @@ exports.findSimilar = async (req, res) => {
         const {payload, cached} = await deepResults('similar', [keyframeId, exclude, collection], () =>
             queries.findSimilarByKeyframe(keyframeId, exclude, RESULT_DEPTH, collection));
 
-        const filtered = applyAvsFilter(payload.results, req.query.avs_session);
+        const filtered = applyAvsFilter(payload.results, req);
         const {page: pageResults, hasMore} = paginate(filtered, page, perPage);
 
         res.status(200).json({

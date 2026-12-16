@@ -1,9 +1,8 @@
 import {useEffect, useRef} from "react";
+import {isTeamScene, NO_MARKS} from "../avsView";
 import {sceneKey} from "../sceneKey";
 import {formatTimecode} from "../timecode";
 import {clipLabel} from "../useRecording";
-
-const EMPTY_SET = new Set();
 
 /** Every keyframe of the selected video's recording: all clips of an MVK dive, in order. */
 function ShotBrowser({
@@ -12,8 +11,7 @@ function ShotBrowser({
     currentKeyframeId,
     onSelectShot,
     onBrowseAll,
-    submittedScenes = EMPTY_SET,
-    coveredVideos = EMPTY_SET,
+    marks = NO_MARKS,
 }) {
     const activeRef = useRef(null);
     const {recordingId, clips, scenes: shots, loading} = recording;
@@ -59,8 +57,9 @@ function ShotBrowser({
                 {shots.flatMap((shot, s) => {
                     const clipStart = multiClip && (s === 0 || shots[s - 1].video_id !== shot.video_id);
                     // Mark scenes already submitted in the AVS session so nobody resubmits.
-                    const submitted = submittedScenes.has(sceneKey(shot.scene_id));
-                    const covered = coveredVideos.has(shot.video_id);
+                    const submitted = marks.submittedScenes.has(sceneKey(shot.scene_id));
+                    const covered = marks.coveredVideos.has(shot.video_id);
+                    const teamHit = isTeamScene(marks, shot.video_id, shot.scene_id);
                     const otherClip = multiClip && shot.video_id !== videoId;
                     return (shot.keyframes || []).map((keyframe, i) => {
                         const isActive = keyframe.keyframe_id === currentKeyframeId;
@@ -68,7 +67,7 @@ function ShotBrowser({
                             <div
                                 key={keyframe.keyframe_id}
                                 ref={isActive ? activeRef : null}
-                                className={`shot-thumb ${i === 0 ? "scene-start" : ""} ${clipStart && i === 0 ? "clip-start" : ""} ${otherClip ? "other-clip" : ""} ${isActive ? "active" : ""} ${submitted ? "submitted" : ""} ${covered ? "covered" : ""}`}
+                                className={`shot-thumb ${i === 0 ? "scene-start" : ""} ${clipStart && i === 0 ? "clip-start" : ""} ${otherClip ? "other-clip" : ""} ${isActive ? "active" : ""} ${submitted ? "submitted" : ""} ${covered ? "covered" : ""} ${teamHit ? "team-hit" : ""}`}
                                 onClick={() => onSelectShot(shot, keyframe)}
                                 title={`${multiClip ? `Clip ${shot.video_id}, ` : ""}Scene ${shot.shot_index}, keyframe ${keyframe.kf_index} — ${formatTimecode(keyframe.keyframe_time_ms)}`}
                             >

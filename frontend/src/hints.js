@@ -15,5 +15,17 @@ export function hintTarget(hint) {
         : `${hint.video_id} · ${time}`;
 }
 
-/** "Anna: have a look at 00191 · 00:12.40" */
-export const hintLine = (hint) => `${hint.user || "A teammate"}: have a look at ${hintTarget(hint)}`;
+/** A DRES verdict in words; only CORRECT and INDETERMINATE reach the team. */
+export const resultLabel = (verdict) => (verdict === "CORRECT" ? "Correct" : "Ungraded");
+
+/** "Anna: have a look at 00191 · 00:12.40", or for a submission "Anna Submitted: 00191 Result: Correct" */
+export const hintLine = (hint) => {
+    const user = hint.user || "A teammate";
+    return hint.result
+        ? `${user} Submitted: ${hint.video_id} Result: ${resultLabel(hint.result)}`
+        : `${user}: have a look at ${hintTarget(hint)}`;
+};
+
+/** "Anna (Correct), Ben (Ungraded)" */
+export const teamHitLabel = (hits) =>
+    hits.map(({user, status}) => `${user || "A teammate"} (${resultLabel(status)})`).join(", ");

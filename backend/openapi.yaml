@@ -198,9 +198,23 @@
             "name": "avs_session",
             "in": "query",
             "required": false,
-            "description": "Active AVS session code. When provided, scenes already submitted in that collaborative session are removed from the results.\n\nFiltering reads this backend's local mirror of the session and never calls the session service, so it adds no latency and cannot fail: an unknown code, or a mirror not yet populated, simply means no filtering. Unlike earlier versions this does NOT refresh the session's idle timer - GET /climb/avs/session/{code} is the heartbeat, so a search cannot keep someone else's session alive.",
+            "description": "Active AVS session code. When provided, what was already submitted in that collaborative session is removed from the results, see avs_mode.\n\nFiltering reads this backend's local mirror of the session and never calls the session service, so it adds no latency and cannot fail: an unknown code, or a mirror not yet populated, simply means no filtering. Unlike earlier versions this does NOT refresh the session's idle timer - GET /climb/avs/session/{code} is the heartbeat, so a search cannot keep someone else's session alive.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "avs_mode",
+            "in": "query",
+            "required": false,
+            "description": "What avs_session removes. 'hide': every scene anyone in the session submitted. 'highlight': every video this backend's operator submitted; the teammates' submissions stay. Submissions DRES rejected (WRONG, UNDECIDABLE) never count.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hide",
+                "highlight"
+              ],
+              "default": "hide"
             }
           },
           {
@@ -271,9 +285,23 @@
             "name": "avs_session",
             "in": "query",
             "required": false,
-            "description": "Active AVS session code. When provided, scenes already submitted in that collaborative session are removed from the results.\n\nFiltering reads this backend's local mirror of the session and never calls the session service, so it adds no latency and cannot fail: an unknown code, or a mirror not yet populated, simply means no filtering. Unlike earlier versions this does NOT refresh the session's idle timer - GET /climb/avs/session/{code} is the heartbeat, so a search cannot keep someone else's session alive.",
+            "description": "Active AVS session code. When provided, what was already submitted in that collaborative session is removed from the results, see avs_mode.\n\nFiltering reads this backend's local mirror of the session and never calls the session service, so it adds no latency and cannot fail: an unknown code, or a mirror not yet populated, simply means no filtering. Unlike earlier versions this does NOT refresh the session's idle timer - GET /climb/avs/session/{code} is the heartbeat, so a search cannot keep someone else's session alive.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "avs_mode",
+            "in": "query",
+            "required": false,
+            "description": "What avs_session removes. 'hide': every scene anyone in the session submitted. 'highlight': every video this backend's operator submitted; the teammates' submissions stay. Submissions DRES rejected (WRONG, UNDECIDABLE) never count.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hide",
+                "highlight"
+              ],
+              "default": "hide"
             }
           },
           {
@@ -1537,7 +1565,7 @@
       },
       "DresSubmission": {
         "type": "object",
-        "description": "Shared by KIS and AVS. The video_id + time range are what DRES scores. For AVS, additionally pass avs_session plus the scene's start_frame/end_frame so the delivered scene is recorded into the shared session and hidden from teammates.",
+        "description": "Shared by KIS and AVS. The video_id + time range are what DRES scores. For AVS, additionally pass avs_session plus the scene's start_frame/end_frame so the delivered scene is recorded into the shared session. The first submission on a video that DRES does not reject also reaches the team as a Hint with a result.",
         "properties": {
           "video_id": {
             "type": "string"
@@ -1552,6 +1580,11 @@
             "type": "string",
             "nullable": true,
             "description": "AVS session code to record this scene into. Omit for KIS submissions."
+          },
+          "keyframe_id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "With avs_session: the keyframe a teammate's notification opens."
           },
           "start_frame": {
             "type": "integer",
@@ -1718,12 +1751,19 @@
               "INDETERMINATE",
               "UNDECIDABLE"
             ],
-            "description": "DRES verdict at the time the scene was submitted (INDETERMINATE while a live judgement is pending). A CORRECT scene's video is reported in coveredVideos."
+            "description": "DRES verdict at the time the scene was submitted (INDETERMINATE while a live judgement is pending). The video of a CORRECT or INDETERMINATE scene is reported in coveredVideos."
           },
           "user": {
             "type": "string",
             "nullable": true,
-            "description": "CLIMB_USER of the backend that submitted this scene, or null. Only meaningful with a shared service, where several people write into one session."
+            "description": "Who submitted this scene: the username of the team login, else the backend's CLIMB_USER, or null."
+          },
+          "submissions": {
+            "type": "array",
+            "description": "One entry per user who submitted this scene, each with their own verdict.",
+            "items": {
+              "$ref": "#/components/schemas/AvsSubmission"
+            }
           }
         },
         "required": [
@@ -1732,6 +1772,24 @@
           "end_frame",
           "status"
         ]
+      },
+      "AvsSubmission": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CORRECT",
+              "WRONG",
+              "INDETERMINATE",
+              "UNDECIDABLE"
+            ]
+          }
+        }
       },
       "AvsSession": {
         "type": "object",
@@ -1754,9 +1812,37 @@
           },
           "coveredVideos": {
             "type": "array",
-            "description": "Video ids with at least one CORRECT hit; dim their remaining shots.",
+            "description": "Video ids with at least one submission that is CORRECT or INDETERMINATE, by anyone. For MVK the submitted clip, not the whole dive.",
             "items": {
               "type": "string"
+            }
+          },
+          "mine": {
+            "type": "object",
+            "description": "What this backend's operator submitted and DRES did not reject.",
+            "properties": {
+              "scenes": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "videos": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "teamHits": {
+            "type": "object",
+            "description": "Videos only the teammates submitted: video id to who and with which verdict.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/AvsSubmission"
+              }
             }
           },
           "counts": {
@@ -1963,6 +2049,16 @@
             "type": "string",
             "maxLength": 500,
             "nullable": true
+          },
+          "result": {
+            "type": "string",
+            "nullable": true,
+            "description": "Set when this is an AVS submission rather than a hint sent by hand: the DRES verdict, CORRECT or INDETERMINATE."
+          },
+          "session": {
+            "type": "string",
+            "nullable": true,
+            "description": "With result: the AVS session it was submitted in."
           }
         }
       },

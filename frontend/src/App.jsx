@@ -1,4 +1,4 @@
-import {useState, useCallback, useEffect, useLayoutEffect, useRef} from "react";
+import {useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef} from "react";
 import {ALL_SOURCE_KEYS, COLLECTIONS, sourceKeysFor, sourcesFor, startingSources} from "./sources";
 import {digitOf, DOUBLE_PRESS_MS, keepsTheKeys, letterOf, MODIFIER_KEYS, neighbourCard, neighbourStage} from "./shortcuts";
 import SearchBar from "./components/SearchBar";
@@ -20,20 +20,13 @@ import SendHint from "./components/SendHint";
 import {useTeam} from "./useTeam";
 import BackendStatusDot from "./components/BackendStatusDot";
 import {describeDresResult, describeDresError} from "./dresSubmission";
+import {avsHolds, avsViewOf, EMPTY_AVS_VIEW, isHidden, marksFor, NO_MARKS, withMySubmission} from "./avsView";
 import {sceneKey} from "./sceneKey";
 import {formatTimecode, parseTimecode, snapMsToFrame, keyframeMs} from "./timecode";
 import "./App.css";
 
-const EMPTY_SET = new Set();
+const AVS_VIEW_MODE_KEY = "climb-avs-view-mode";
 
-const avsHolds = (status) => status === "CORRECT" || status === "INDETERMINATE";
-
-// Scene keys to hide, from a session snapshot's scene list.
-const heldSceneKeys = (scenes) => new Set(
-    (scenes || [])
-        .filter((s) => avsHolds(s.status))
-        .map((s) => sceneKey(s.scene_id))
-);
 // Tells the search worker whose background search a new one replaces, so two tabs do not stop each other.
 const WIDEN_CLIENT = Math.random().toString(36).slice(2);
 
@@ -95,8 +88,10 @@ function App() {
     // AVS: task-type toggle (independent of the search/browse `mode`) and the collaborative session state that hides/marks scenes submitted.
     const [taskMode, setTaskMode] = useState("kis"); // "kis" | "avs"
     const [avsSession, setAvsSession] = useState(null); // {code, name, expiresInMs, counts} | null
-    const [avsSubmittedScenes, setAvsSubmittedScenes] = useState(EMPTY_SET); // Set<sceneKey(scene_id)>
-    const [avsCoveredVideos, setAvsCoveredVideos] = useState(EMPTY_SET);      // Set<videoId>
+    const [avsView, setAvsView] = useState(EMPTY_AVS_VIEW); // who submitted what, see avsView.js
+    // Whether the teammates' submissions are highlighted or hidden. Per browser.
+    const [avsViewMode, setAvsViewMode] = useState(
+        () => (localStorage.getItem(AVS_VIEW_MODE_KEY) === "hide" ? "hide" : "highlight"));
     const [avsExpiredCode, setAvsExpiredCode] = useState(null); // last session that idled out
     const [avsCollabOffline, setAvsCollabOffline] = useState(false);
 
@@ -105,10 +100,14 @@ function App() {
     const {team} = teamApi;
     const [teamLoginOpen, setTeamLoginOpen] = useState(false);
 
-    const avsFilterRef = useRef({mode: "kis", code: null});
+    const isAvs = taskMode === "avs";
+    const avsMarks = useMemo(
+        () => (isAvs ? marksFor(avsView, avsViewMode) : NO_MARKS), [isAvs, avsView, avsViewMode]);
+
+    const avsFilterRef = useRef({mode: "kis", code: null, view: avsViewMode});
     useEffect(() => {
-        avsFilterRef.current = {mode: taskMode, code: avsSession?.code || null};
-    }, [taskMode, avsSession]);
+        avsFilterRef.current = {mode: taskMode, code: avsSession?.code || null, view: avsViewMode};
+    }, [taskMode, avsSession, avsViewMode]);
 
     const sourcesRef = useRef(sources);
     useEffect(() => {
@@ -125,10 +124,12 @@ function App() {
         excludedRef.current = excludedVideos;
     }, [excludedVideos]);
 
-    const resultsRef = useRef(results);
+    // How many of the loaded results are on screen. The backend leaves the hidden ones out when it
+    // counts, so this is where the next page starts.
+    const shownCountRef = useRef(0);
     useEffect(() => {
-        resultsRef.current = results;
-    }, [results]);
+        shownCountRef.current = results.filter((r) => !isHidden(avsMarks, r)).length;
+    }, [results, avsMarks]);
 
     // Set by VideoBrowser while the fullscreen keyframes are open: {back, videoId}.
     const shotView = useRef(null);
@@ -147,8 +148,6 @@ function App() {
     // Which result set is on screen. A response for an older one is dropped, however late it lands.
     const searchGeneration = useRef(0);
     const widenAbort = useRef(null);
-
-    const isAvs = taskMode === "avs";
 
     // The selected video's recording: every clip of an MVK dive, for the filmstrip and clip buttons
     const recording = useRecording(selectedResult?.video_id, API_URL);
@@ -222,7 +221,7 @@ function App() {
                 if (!res.ok) throw new Error(`widen answered ${res.status}`);
                 const data = await res.json();
                 if (generation !== searchGeneration.current || data.cancelled) return;
-                setSearchHasMore(data.total > resultsRef.current.length);
+                setSearchHasMore(data.total > shownCountRef.current);
                 depth = data.next_depth;
             }
         } catch (err) {
@@ -235,9 +234,9 @@ function App() {
     const fetchSearchPage = useCallback(async (searchQuery, page = 1, append = false) => {
         const generation = append ? searchGeneration.current : startResultSet();
         try {
-            // In AVS mode the backend hides scenes already submitted in our session
-            const {mode, code} = avsFilterRef.current;
-            const avsParam = mode === "avs" && code ? `&avs_session=${code}` : "";
+            // In AVS mode the backend leaves out what our session says is hidden
+            const {mode, code, view} = avsFilterRef.current;
+            const avsParam = mode === "avs" && code ? `&avs_session=${code}&avs_mode=${view}` : "";
             // Omitted when everything this dataset shows is ticked, which the backend already reads
             // as "all sources".
             const picked = sourcesRef.current;
@@ -250,7 +249,7 @@ function App() {
             const collectionParam = collectionRef.current ? `&collection=${collectionRef.current}` : "";
             const params = `q=${encodeURIComponent(searchQuery)}${avsParam}${sourcesParam}${excludeParam}${collectionParam}`;
             // By offset, not page: a short last page can grow, and the next page would skip that.
-            const position = append ? `&offset=${resultsRef.current.length}` : "";
+            const position = append ? `&offset=${shownCountRef.current}` : "";
             const res = await fetch(
                 `${API_URL}/climb/search?${params}&page=${page}&per_page=${searchPerPage}${position}`
             );
@@ -356,6 +355,20 @@ function App() {
         })();
     }, [sources, mode, similarSource, query, fetchSearchPage]);
 
+    // What is on screen, searched again: something changed that decides what the results are
+    const rerunResults = useCallback(async () => {
+        setLoading(true);
+        setSelectedResult(null);
+        setSearchPage(1);
+        setSearchHasMore(false);
+        if (similarSource) {
+            await fetchSimilarPage(similarSource.keyframe_id, excludedRef.current, 1, false);
+        } else if (query.trim()) {
+            await fetchSearchPage(query, 1, false);
+        }
+        setLoading(false);
+    }, [similarSource, query, fetchSearchPage, fetchSimilarPage]);
+
     // Switching dataset changes the result set, so whatever is on screen re-runs against it
     const handleChangeCollection = useCallback((next, rerun = true) => {
         setCollection(next);
@@ -364,20 +377,8 @@ function App() {
         setSources(nextSources);
         sourcesRef.current = nextSources;
 
-        if (!rerun || mode !== "search") return;
-        (async () => {
-            setLoading(true);
-            setSelectedResult(null);
-            setSearchPage(1);
-            setSearchHasMore(false);
-            if (similarSource) {
-                await fetchSimilarPage(similarSource.keyframe_id, excludedRef.current, 1, false);
-            } else if (query.trim()) {
-                await fetchSearchPage(query, 1, false);
-            }
-            setLoading(false);
-        })();
-    }, [mode, taskMode, similarSource, query, fetchSearchPage, fetchSimilarPage]);
+        if (rerun && mode === "search") rerunResults();
+    }, [mode, taskMode, rerunResults]);
 
     // KIS and AVS start with different sources ticked (OFF_FOR in sources.js), so switching task type
     // changes the result set and whatever is on screen re-runs, as for a dataset switch
@@ -389,20 +390,17 @@ function App() {
         setSources(nextSources);
         sourcesRef.current = nextSources;
 
-        if (mode !== "search") return;
-        (async () => {
-            setLoading(true);
-            setSelectedResult(null);
-            setSearchPage(1);
-            setSearchHasMore(false);
-            if (similarSource) {
-                await fetchSimilarPage(similarSource.keyframe_id, excludedRef.current, 1, false);
-            } else if (query.trim()) {
-                await fetchSearchPage(query, 1, false);
-            }
-            setLoading(false);
-        })();
-    }, [taskMode, mode, similarSource, query, fetchSearchPage, fetchSimilarPage]);
+        if (mode === "search") rerunResults();
+    }, [taskMode, mode, rerunResults]);
+
+    // Hidden scenes never left the backend, so showing them takes a new search
+    const handleToggleAvsViewMode = useCallback(() => {
+        const next = avsViewMode === "highlight" ? "hide" : "highlight";
+        setAvsViewMode(next);
+        localStorage.setItem(AVS_VIEW_MODE_KEY, next);
+        avsFilterRef.current = {...avsFilterRef.current, view: next};
+        if (mode === "search") rerunResults();
+    }, [avsViewMode, mode, rerunResults]);
 
     // Find similar refines what we are already looking at, so exclusions carry over
     const handleFindSimilar = useCallback(async (result) => {
@@ -539,8 +537,7 @@ function App() {
         setAvsExpiredCode(null);
         setAvsCollabOffline(data.collab === "offline");
         setAvsSession({code: data.code, name: data.name, expiresInMs: data.expiresInMs, counts: data.counts});
-        setAvsSubmittedScenes(heldSceneKeys(data.scenes));
-        setAvsCoveredVideos(new Set(data.coveredVideos || []));
+        setAvsView(avsViewOf(data));
     }, []);
 
     const createAvsSession = useCallback(async () => {
@@ -575,10 +572,21 @@ function App() {
         } else if (wasInTeam.current) {
             wasInTeam.current = false;
             setAvsSession(null);
-            setAvsSubmittedScenes(EMPTY_SET);
-            setAvsCoveredVideos(EMPTY_SET);
+            setAvsView(EMPTY_AVS_VIEW);
         }
     }, [team, applyAvsSession]);
+
+    // A teammate's submission only pops up while it is something to act on: in this AVS session, in
+    // highlight mode, and not submitted by me yet. It is in the inbox either way.
+    const {incoming, dismissIncoming} = teamApi;
+    const wantsPopup = useCallback((hint) => !hint.result || (
+        isAvs && avsViewMode === "highlight" && hint.session === team?.session?.code
+        && !avsView.myVideos.has(hint.video_id)
+    ), [isAvs, avsViewMode, team, avsView]);
+    const popups = incoming.filter(wantsPopup);
+    useEffect(() => {
+        incoming.filter((hint) => !wantsPopup(hint)).forEach((hint) => dismissIncoming(hint.id));
+    }, [incoming, wantsPopup, dismissIncoming]);
 
     useEffect(() => {
         if (!teamApi.lostTeam) return;
@@ -590,8 +598,7 @@ function App() {
     // Leaving is local only, the session lives on until it idles out
     const leaveAvsSession = useCallback(() => {
         setAvsSession(null);
-        setAvsSubmittedScenes(EMPTY_SET);
-        setAvsCoveredVideos(EMPTY_SET);
+        setAvsView(EMPTY_AVS_VIEW);
         setAvsCollabOffline(false);
     }, []);
 
@@ -612,8 +619,7 @@ function App() {
                     setAvsExpiredCode(code);
                     setAvsCollabOffline(false);
                     setAvsSession(null);
-                    setAvsSubmittedScenes(EMPTY_SET);
-                    setAvsCoveredVideos(EMPTY_SET);
+                    setAvsView(EMPTY_AVS_VIEW);
                     return;
                 }
                 if (res.status === 503) {
@@ -624,8 +630,7 @@ function App() {
                 const data = await res.json();
                 if (cancelled) return;
                 setAvsCollabOffline(data.collab === "offline");
-                setAvsSubmittedScenes(heldSceneKeys(data.scenes));
-                setAvsCoveredVideos(new Set(data.coveredVideos || []));
+                setAvsView(avsViewOf(data));
                 setAvsSession((prev) => prev ? {...prev, name: data.name, expiresInMs: data.expiresInMs, counts: data.counts} : prev);
             } catch (err) {
                 // Our own backend is unreachable, which the status dot already reports. Keep state
@@ -726,6 +731,7 @@ function App() {
                     // scene frame range + session let the backend record the whole
                     // scene (all its keyframes) into our shared AVS session
                     scene_id: result.scene_id,
+                    keyframe_id: result.keyframe_id, // what a teammate's popup opens
                     start_frame: result.start_frame,
                     end_frame: result.end_frame,
                     avs_session: isAvs && avsSession?.code ? avsSession.code : undefined,
@@ -739,13 +745,12 @@ function App() {
             entry.delivered = res.ok;
             setSubmitStatus(state);
             setSubmitMessage(message);
-            // AVS: a correct / awaiting-verdict scene is hidden from search for
-            // everyone (poll confirms). Mark it locally now, but KEEP it selected so
+            // AVS: a correct / awaiting-verdict submission is hidden from my results
+            // (poll confirms). Mark it locally now, but KEEP it selected so
             // the preview and filmstrip stay put and show a persistent "submitted"
             // state. A WRONG scene is left visible so its keyframes can still be tried.
-            if (isAvs && res.ok && avsHolds(data.verdict)) {
-                const key = sceneKey(result.scene_id);
-                setAvsSubmittedScenes((prev) => new Set(prev).add(key));
+            if (isAvs && avsSession?.code && res.ok && avsHolds(data.verdict || "INDETERMINATE")) {
+                setAvsView((prev) => withMySubmission(prev, result));
             }
         } catch (err) {
             // it did not work
@@ -903,15 +908,12 @@ function App() {
     // AVS: is the currently previewed scene already submitted in this session?
     // Drives the "submitted" preview overlay and disables re-submitting it.
     const selectedSubmitted = Boolean(
-        isAvs && selectedResult &&
-        avsSubmittedScenes.has(sceneKey(selectedResult.scene_id))
+        selectedResult && avsMarks.submittedScenes.has(sceneKey(selectedResult.scene_id))
     );
 
-    // Results actually shown (submitted scenes are hidden in AVS), so the counter
+    // Results actually shown (AVS hides some), so the counter
     // matches the grid instead of counting scenes that have been filtered out.
-    const visibleResultCount = (isAvs && avsSubmittedScenes.size)
-        ? results.filter((r) => !avsSubmittedScenes.has(sceneKey(r.scene_id))).length
-        : results.length;
+    const visibleResultCount = results.filter((r) => !isHidden(avsMarks, r)).length;
     const hiddenResultCount = results.length - visibleResultCount;
 
     // How an `A >> B` query was understood, plus how much each stage found on its own. When a
@@ -1019,7 +1021,7 @@ function App() {
                 // Back to before A and D, as long as the selection is still on that run and that
                 // keyframe has not been hidden as submitted in the meantime.
                 const walk = keyframeWalk.current;
-                const hidden = walk && isAvs && avsSubmittedScenes.has(sceneKey(walk.start.scene_id));
+                const hidden = walk && isHidden(avsMarks, walk.start);
                 if (walk && !hidden && walk.at === selectedResult?.keyframe_id) {
                     keyframeWalk.current = null;
                     handleSelect(walk.start);
@@ -1269,7 +1271,7 @@ function App() {
                         {team ? `Team · ${team.name}` : "Join Team"}
                     </button>
                     {team && (
-                        <TeamInbox key={team.name} teamName={team.name} hints={team.hints || []} onOpen={openHint}/>
+                        <TeamInbox key={team.name} teamName={team.name} hints={(team.hints || []).filter((hint) => !hint.result || hint.user !== team.user)} onOpen={openHint}/>
                     )}
                     <BackendStatusDot apiUrl={API_URL}/>
                 </div>
@@ -1283,13 +1285,13 @@ function App() {
                 onDisconnect={teamApi.disconnect}
             />
             <HintToast
-                hint={teamApi.incoming[0] || null}
-                pending={teamApi.incoming.length}
+                hint={popups[0] || null}
+                pending={popups.length}
                 onOpen={(hint) => {
-                    teamApi.dismissIncoming(hint.id);
+                    dismissIncoming(hint.id);
                     openHint(hint);
                 }}
-                onDismiss={teamApi.dismissIncoming}
+                onDismiss={dismissIncoming}
             />
             <DresLoginModal
                 open={dresLoginOpen}
@@ -1315,6 +1317,8 @@ function App() {
                     teamName={team?.name || null}
                     expiredCode={avsExpiredCode}
                     collabOffline={avsCollabOffline}
+                    viewMode={avsViewMode}
+                    onToggleViewMode={handleToggleAvsViewMode}
                     onNewSession={createAvsSession}
                     onLeave={leaveAvsSession}
                 />
@@ -1381,8 +1385,7 @@ function App() {
                                     onSelect={handleSelect}
                                     onOpenKeyframes={handleOpenKeyframes}
                                     onExcludeVideo={handleExcludeVideo}
-                                    hiddenScenes={isAvs ? avsSubmittedScenes : EMPTY_SET}
-                                    coveredVideos={isAvs ? avsCoveredVideos : EMPTY_SET}
+                                    marks={avsMarks}
                                 />
                                 <div ref={setSearchSentinel} className="search-sentinel"/>
                                 {searchLoadingMore && <div className="loading">Loading more results...</div>}
@@ -1397,8 +1400,7 @@ function App() {
                                 onOpenVideoHandled={handleBrowseOpenVideoHandled}
                                 onExitBrowse={browseReturnMode ? handleBrowseExit : null}
                                 shotView={shotView}
-                                submittedScenes={isAvs ? avsSubmittedScenes : EMPTY_SET}
-                                coveredVideos={isAvs ? avsCoveredVideos : EMPTY_SET}
+                                marks={avsMarks}
                                 collection={collection}
                                 onChangeCollection={handleChangeCollection}
                                 selectedKeyframeId={selectedResult?.keyframe_id ?? null}
@@ -1504,8 +1506,7 @@ function App() {
                                 currentKeyframeId={selectedResult.keyframe_id}
                                 onSelectShot={handleShotSelect}
                                 onBrowseAll={(videoId) => handleBrowseAllShots(videoId, selectedResult.keyframe_id, selectedResult)}
-                                submittedScenes={isAvs ? avsSubmittedScenes : EMPTY_SET}
-                                coveredVideos={isAvs ? avsCoveredVideos : EMPTY_SET}
+                                marks={avsMarks}
                             />
                         </>
                     ) : (

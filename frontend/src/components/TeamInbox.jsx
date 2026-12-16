@@ -4,7 +4,7 @@ import {hintLine} from "../hints";
 const clock = (ts) => new Date(ts).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 
 /**
- * Every hint of the team, newest first; clicking one opens it like the popup does. Clearing hides
+ * Every hint and AVS submission of the team, newest first; clicking one opens it like the popup does. Clearing hides
  * what is there now in this browser only, also after a reload. The teammates keep theirs.
  */
 function TeamInbox({teamName, hints: allHints, onOpen}) {

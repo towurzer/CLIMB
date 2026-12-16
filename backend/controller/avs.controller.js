@@ -1,5 +1,5 @@
 const avsClient = require('../avsSessionClient');
-const queries = require('../models/queries');
+const avsView = require('../avsView');
 
 // 404 and 503 mean very different things to the operator and must never be collapsed:
 //   404 - the session is genuinely gone (idled out, or the code never existed)
@@ -19,9 +19,7 @@ const sendSnapshot = async (res, result, okStatus = 200) => {
     if (result.status === 503 || !result.snapshot) {
         return res.status(503).json({...UNREACHABLE, detail: result.detail});
     }
-    // A covered MVK clip covers its whole recording, see queries.expandToRecordings.
-    const coveredVideos = await queries.expandToRecordings(result.snapshot.coveredVideos || []);
-    return res.status(okStatus).json({...result.snapshot, coveredVideos, collab: result.collab});
+    return res.status(okStatus).json({...avsView.forFrontend(result.snapshot), collab: result.collab});
 };
 
 exports.createAvsSession = async (req, res) => {

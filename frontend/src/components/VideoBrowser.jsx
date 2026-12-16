@@ -1,4 +1,6 @@
 import {useState, useEffect, useCallback, useRef} from "react";
+import {isTeamScene, NO_MARKS} from "../avsView";
+import {teamHitLabel} from "../hints";
 import {sceneKey} from "../sceneKey";
 import {formatDuration, formatTimecode} from "../timecode";
 import {COLLECTIONS} from "../sources";
@@ -24,8 +26,6 @@ function useSentinel(onVisible, enabled) {
     return setNode;
 }
 
-const EMPTY_SET = new Set();
-
 const containsKeyframe = (scenes, keyframeId) =>
     scenes.some((scene) => (scene.keyframes || []).some((k) => k.keyframe_id === keyframeId));
 
@@ -36,8 +36,7 @@ function VideoBrowser({
     onOpenVideoHandled,
     onExitBrowse,
     shotView,
-    submittedScenes = EMPTY_SET,
-    coveredVideos = EMPTY_SET,
+    marks = NO_MARKS,
     collection = "",
     onChangeCollection = () => {},
     selectedKeyframeId = null, // the keyframe selected in the side panel, outlined in the grid
@@ -300,8 +299,9 @@ function VideoBrowser({
                         {/* Every keyframe, not one per scene.*/}
                         <div className="browse-grid" ref={grid}>
                             {shots.flatMap((shot, s) => {
-                                const submitted = submittedScenes.has(sceneKey(shot.scene_id));
-                                const covered = coveredVideos.has(shot.video_id || selectedVideo.video_id);
+                                const submitted = marks.submittedScenes.has(sceneKey(shot.scene_id));
+                                const covered = marks.coveredVideos.has(shot.video_id || selectedVideo.video_id);
+                                const teamHit = isTeamScene(marks, shot.video_id || selectedVideo.video_id, shot.scene_id);
                                 const clipStart = multiClip && (s === 0 || shots[s - 1].video_id !== shot.video_id);
                                 const clip = clipStart && recording.clips.find((c) => c.video_id === shot.video_id);
                                 const divider = clipStart ? [
@@ -314,7 +314,7 @@ function VideoBrowser({
                                     <div
                                         key={keyframe.keyframe_id}
                                         data-keyframe-id={keyframe.keyframe_id}
-                                        className={`browse-card ${keyframe.keyframe_id === selectedKeyframeId ? "selected" : ""} ${submitted ? "submitted" : ""} ${covered ? "covered" : ""}`}
+                                        className={`browse-card ${keyframe.keyframe_id === selectedKeyframeId ? "selected" : ""} ${submitted ? "submitted" : ""} ${covered ? "covered" : ""} ${teamHit ? "team-hit" : ""}`}
                                         onClick={() => handleShotClick(shot, keyframe)}
                                     >
                                         <div className="browse-card-thumb">
@@ -371,15 +371,23 @@ function VideoBrowser({
             </div>
             <div className="browse-grid">
                 {filtered.map((video) => {
-                    const covered = coveredVideos.has(video.video_id);
+                    // An MVK dive's card stands for all its clips, the marks are per clip.
+                    const oneClip = !(video.num_clips > 1);
+                    const covered = oneClip && marks.coveredVideos.has(video.video_id);
+                    const teamHits = oneClip && marks.teamHits.get(video.video_id);
                     return (
-                    <div key={video.video_id} className={`browse-card ${covered ? "covered" : ""}`} onClick={() => handleVideoClick(video)}>
+                    <div key={video.video_id} className={`browse-card ${covered ? "covered" : ""} ${teamHits ? "team-hit" : ""}`} onClick={() => handleVideoClick(video)}>
                         <div className="browse-card-thumb">
                             <img src={video.thumbnail_url} alt={video.video_id} loading="lazy"/>
                             <span className="browse-card-badge">
                                 {video.num_clips > 1 && `${video.num_clips} clips · `}{video.num_scenes} shots
                             </span>
-                            {covered && <span className="covered-badge" title="Already has a correct hit">covered</span>}
+                            {covered && <span className="covered-badge" title="Video already submitted">covered</span>}
+                            {teamHits && (
+                                <span className="team-hit-badge" title="Submitted by your team, submit it too">
+                                    {teamHitLabel(teamHits)}
+                                </span>
+                            )}
                         </div>
                         <div className="browse-card-label">
                             <span className="browse-card-id">{video.recording_id || video.video_id}</span>

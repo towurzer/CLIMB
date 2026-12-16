@@ -1,14 +1,10 @@
 const teamClient = require('../teamClient');
-const queries = require('../models/queries');
+const avsView = require('../avsView');
 
 const UNREACHABLE = "Can't reach the team service. Search and DRES submission are unaffected.";
 
-// A covered MVK clip covers its whole recording, see queries.expandToRecordings.
-const withRecordings = async (team) => {
-    if (!team?.session) return team;
-    const coveredVideos = await queries.expandToRecordings(team.session.coveredVideos || []);
-    return {...team, session: {...team.session, coveredVideos}};
-};
+const withSessionView = (team) =>
+    (team?.session ? {...team, session: avsView.forFrontend(team.session)} : team);
 
 // 404 from the service means the team is gone (expired, or recreated with another password): the
 // connection has been dropped, and the frontend shows the button grey again with a reason.
@@ -20,7 +16,7 @@ const send = async (res, result) => {
     if (result.status >= 400 && result.status !== 503) {
         return res.status(result.status).json({error: result.error || "Request refused."});
     }
-    return res.status(200).json(await withRecordings(result.team));
+    return res.status(200).json(withSessionView(result.team));
 };
 
 exports.listTeams = async (req, res) => {
@@ -36,7 +32,7 @@ exports.connect = async (req, res) => {
     if (result.status === 503) return res.status(503).json({error: UNREACHABLE});
     if (result.status >= 400) return res.status(result.status).json({error: result.error});
     console.log(`Connected to team ${result.team.name} as ${result.team.user}`);
-    res.status(result.status).json(await withRecordings(result.team));
+    res.status(result.status).json(withSessionView(result.team));
 };
 
 exports.disconnect = (req, res) => res.status(200).json(teamClient.disconnect());

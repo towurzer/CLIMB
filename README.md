@@ -256,11 +256,25 @@ task is about on-screen text.
 AVS is collaborative: in a team everybody is in the team's session, and its 4-letter code is shown so the people next
 to you can check they see the same one. New session starts a fresh one for the whole team (the next AVS task), after a
 confirmation, since it un-hides everything for everybody. Without a team, New session gives you a session of your own.
-Each shot you submit is sent as its own submission and is then hidden from everyone in the session's search results, 
-so no one on the team submits the same scene twice. Videos where you already got a correct hit are dimmed and marked 
-"covered", since extra shots from the same video barely raise the AVS score. For MVK that means the whole dive: a hit
-in one clip covers every clip of the same recording. Sessions are deleted after 2 hours of
-inactivity, which is meant to comfortably outlive a task block rather than punish you for thinking.
+Each shot you submit is sent as its own submission. What happens next depends on the button behind the session code,
+which only changes your own view (and is remembered by your browser):
+
+- **Mode: highlight** (the default). At the VBS every user is scored on their own, so your teammate's hit does
+  nothing for your score until you submit it too. And once you have a video, DRES ignores whatever else you send from it. So a
+  video you submitted disappears from your results, and one a teammate submitted gets a yellow frame with their name on
+  it. You also get the same popup as for a hint, "Anna Submitted: 00191 Result: Correct". Click it and you are on the
+  keyframe, ready to copy your friend's homework; × ignores it, and it waits in the inbox. Only the first one to submit a
+  video triggers it, otherwise three people agreeing with each other would be a lot of popups.
+- **Mode: hide**. For when the team is scored as one: a scene anybody submitted is hidden from everyone, and the rest of
+  its video is dimmed and marked "covered". No popups, the inbox still gets them.
+
+Both count everything DRES did not reject, so Correct and Ungraded (it took the submission but has not judged it yet). A
+wrong one changes nothing. CLIMB only knows the verdict it got when submitting, if a judge decides later it stays
+"Ungraded". For MVK only the submitted clip counts, not the whole dive. CLIMB tells you and your teammates apart by the
+username from Join Team, so don't all call yourselves "admin".
+
+Sessions are deleted after 2 hours of inactivity, which is meant to comfortably outlive a task block rather than punish
+you for thinking.
 
 Sessions are shared through a small separate service (see [2.6](#26-avs-collaboration-across-machines)), so
 collaboration works even when everyone runs their own CLIMB on their own laptop - which at a competition you very much
@@ -331,6 +345,7 @@ backend/
     server.js               # Express API server
     mock-dres-server.js     # a fake DRES to test submissions against (port 8080)
     avsSessionClient.js     # talks to the AVS session service, and mirrors it so search never waits
+    avsView.js              # a session as one operator sees it: my submissions, my teammates'
     teamClient.js           # this stack's team membership, held like the DRES login
     serviceUrls.js          # resolves the backend / search engine / avs service base urls from env
     datasets.js             # finds a source video to play, from datasets.json
@@ -371,6 +386,7 @@ frontend/
         dresSubmission.js   # formatting of DRES submission results
         timecode.js         # timecode <-> ms <-> frame conversion
         sceneKey.js         # one canonical scene identity for grid, browser and AVS
+        avsView.js          # what to hide, dim and highlight, in highlight and in hide mode
         useRecording.js     # all clips of the selected video's recording, prev / next clip
         useTeam.js          # the team connection, its poll, which hints are new
         hints.js            # how a hint reads: "Anna: have a look at 00191 · 00:12.40"

@@ -1,5 +1,6 @@
 const axios = require('axios')
 const avsClient = require('../avsSessionClient');
+const avsView = require('../avsView');
 const teamClient = require('../teamClient');
 
 let dresState = {
@@ -84,6 +85,14 @@ const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record 
         // awaited: the recording may now travel to a remote session service, and the operator gets
         // their verdict back immediately instead of waiting on it. It cannot reject.
         if (record) {
+            // Without a verdict DRES has not judged it yet
+            const status = response.data?.submission || "INDETERMINATE";
+
+            // The team hears about a video once, from whoever submitted it first. Asked before
+            // recording, which puts this submission into the session.
+            const tellTeam = avsClient.holdsVideo(status)
+                && !avsView.isVideoHeld(record.avs_session, record.video_id);
+
             avsClient.record(record.avs_session, {
                 scene_id: record.scene_id,
                 video_id: record.video_id,
@@ -91,9 +100,13 @@ const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record 
                 end_frame: record.end_frame,
                 // The team login's username; without one the record falls back to CLIMB_USER
                 user: teamClient.currentUser(),
-                // null falls back to INDETERMINATE inside the store
-                status: response.data?.submission || (response.status === 202 ? "INDETERMINATE" : null)
-            }).catch((err) => console.error("AVS record failed (non-fatal):", err.message));
+                status
+            }).then(() => tellTeam && teamClient.sendHint({
+                video_id: record.video_id,
+                scene_id: record.scene_id,
+                keyframe_id: record.keyframe_id,
+                result: status
+            })).catch((err) => console.error("AVS record failed (non-fatal):", err.message));
         }
 
         return res.status(200).json({
@@ -207,7 +220,7 @@ exports.dresStatus = async (req, res) => {
 
 // Kis answer submitted (shot), also records it for avs sessions.
 exports.submitToDres = async (req, res) => {
-    const {scene_id, video_id, start_frame, end_frame, start_time_ms, end_time_ms, avs_session} = req.body;
+    const {scene_id, keyframe_id, video_id, start_frame, end_frame, start_time_ms, end_time_ms, avs_session} = req.body;
 
     return submitAnswerSet(res, {
         text: null,
@@ -217,7 +230,7 @@ exports.submitToDres = async (req, res) => {
     }, {
         successMessage: "Submitted successfully!",
         errorLabel: "DRES Submission failed",
-        record: avs_session ? {avs_session, scene_id, video_id, start_frame, end_frame} : null
+        record: avs_session ? {avs_session, scene_id, keyframe_id, video_id, start_frame, end_frame} : null
     });
 };
 

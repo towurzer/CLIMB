@@ -299,8 +299,8 @@ def test_only_a_holding_verdict_covers_the_video(backend, dres, connected, avs_s
     assert ("00043" in session["coveredVideos"]) is holds
 
 
-def test_a_covered_mvk_clip_covers_its_whole_recording(backend, dres, connected, avs_session, db):
-    """An MVK dive is one video cut into clips; a correct hit in one of them covers all of them."""
+def test_an_mvk_submission_covers_only_its_clip(backend, dres, connected, avs_session, db):
+    """DRES knows an MVK dive as separate clips, so the dive's other clips can still be submitted."""
     with db.cursor() as cur:
         cur.execute("SELECT array_agg(video_id ORDER BY video_id) FROM videos WHERE collection = "
                     "'MVK' GROUP BY recording_id HAVING count(*) > 1 LIMIT 1")
@@ -316,7 +316,8 @@ def test_a_covered_mvk_clip_covers_its_whole_recording(backend, dres, connected,
     assert status == 200
 
     _, session = get_json(f"{backend}/climb/avs/session/{avs_session['code']}")
-    assert set(clips) <= set(session["coveredVideos"])
+    assert session["coveredVideos"] == [clips[0]]
+    assert session["mine"]["videos"] == [clips[0]]
 
 
 def test_a_submission_without_a_session_code_records_nothing(backend, dres, connected,
