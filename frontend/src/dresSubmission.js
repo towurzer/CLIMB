@@ -1,6 +1,7 @@
 const joinParts = (parts) => parts.filter(Boolean).join(" · ");
 
-// Turns a successful backend response into a box state and a one line summary
+// Turns a successful backend response into a box state and its message: the verdict as the headline,
+// the rest as info. Without a verdict the plain language summary takes the headline.
 export function describeDresResult(data) {
     const verdict = data.verdict || data.dres_response?.submission || null;
     const code = data.dres_status;
@@ -19,15 +20,21 @@ export function describeDresResult(data) {
         state = code === 200 ? "success" : "error";
     }
 
-    const header = code ? `${code} · ${summary}` : summary;
-    return {state, text: joinParts([header, verdict, detail])};
+    return {
+        state,
+        message: verdict
+            ? {headline: verdict, info: joinParts([code, summary, detail])}
+            : {headline: summary || detail, info: joinParts([code, summary && detail])},
+    };
 }
 
 export function describeDresError(data, fallbackMessage) {
     const code = data?.dres_status;
     const summary = data?.status_summary || "";
-    const header = code ? `${code} · ${summary}` : summary;
     const detail = data?.details || data?.error || fallbackMessage;
 
-    return {state: "error", text: joinParts([header, detail])};
+    return {
+        state: "error",
+        message: {headline: summary || detail, info: joinParts([code, summary && detail])},
+    };
 }

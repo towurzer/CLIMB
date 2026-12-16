@@ -9,6 +9,7 @@ import {clipLabel, landingInClip, neighbourClips, neighbourKeyframe, useRecordin
 import VideoBrowser from "./components/VideoBrowser";
 import VqaAnswer from "./components/VqaAnswer";
 import SubmissionLog from "./components/SubmissionLog";
+import SubmitResult from "./components/SubmitResult";
 import KeyframeTime from "./components/KeyframeTime";
 import AvsSessionBar from "./components/AvsSessionBar";
 import DresLoginModal from "./components/DresLoginModal";
@@ -58,7 +59,7 @@ function App() {
     const [loading, setLoading] = useState(false);
     const [selectedResult, setSelectedResult] = useState(null);
     const [submitStatus, setSubmitStatus] = useState(null);
-    const [submitMessage, setSubmitMessage] = useState("");
+    const [submitMessage, setSubmitMessage] = useState(null);
     const [confirmSubmit, setConfirmSubmit] = useState(false);
     const [dresUrl, setDresUrl] = useState("https://vbs.videobrowsing.org");
     const [dresName, setDresName] = useState("IVADL26");
@@ -184,10 +185,10 @@ function App() {
         second: "2-digit"
     });
 
-    // check if we already submitted this exact segment
+    // check if DRES already has this exact segment from us, whatever the verdict
     const alreadySubmitted = (result) => {
         return submissions.some(
-            (s) => s.type === "segment" &&
+            (s) => s.type === "segment" && s.delivered &&
                 s.video_id === result.video_id &&
                 s.keyframe_id === result.keyframe_id
         );
@@ -698,7 +699,7 @@ function App() {
     // the times come from the keyframe time fields, not from the result itself
     const handleSubmit = useCallback(async (result, startTimeMs, endTimeMs) => {
         setSubmitStatus("submitting");
-        setSubmitMessage("Submitting to DRES...");
+        setSubmitMessage({headline: "Submitting to DRES..."});
         setConfirmSubmit(false);
         // what is submitted
         const entry = {
@@ -731,12 +732,13 @@ function App() {
                 }),
             });
             const data = await res.json();
-            const {state, text} = res.ok
+            const {state, message} = res.ok
                 ? describeDresResult(data)
                 : describeDresError(data, "DRES Submission failed");
             entry.status = state;
+            entry.delivered = res.ok;
             setSubmitStatus(state);
-            setSubmitMessage(text);
+            setSubmitMessage(message);
             // AVS: a correct / awaiting-verdict scene is hidden from search for
             // everyone (poll confirms). Mark it locally now, but KEEP it selected so
             // the preview and filmstrip stay put and show a persistent "submitted"
@@ -748,13 +750,13 @@ function App() {
         } catch (err) {
             // it did not work
             console.error("DRES submit failed:", err);
-            const {state, text} = describeDresError(
+            const {state, message} = describeDresError(
                 null,
                 `DRES Submission failed: ${err.message || "Please check DRES connection."}`
             );
             entry.status = state;
             setSubmitStatus(state);
-            setSubmitMessage(text);
+            setSubmitMessage(message);
         }
         // for our submitted array
         setSubmissions((prev) => [entry, ...prev]);
@@ -780,7 +782,7 @@ function App() {
         setSelectedResult(result);
         setConfirmSubmit(false);
         setSubmitStatus(null);
-        setSubmitMessage("");
+        setSubmitMessage(null);
     }, []);
 
     const handleLoadMoreSearch = useCallback(async () => {
@@ -822,7 +824,7 @@ function App() {
         setSelectedResult(result);
         setConfirmSubmit(false);
         setSubmitStatus(null);
-        setSubmitMessage("");
+        setSubmitMessage(null);
     }, []);
 
     // Jump to browse mode with a specific video's shots open (triggered from the sidebar ShotBrowser)
@@ -896,8 +898,8 @@ function App() {
 
     const handleSearchFocused = useCallback(() => setSearchFocusRequested(false), []);
 
-    const isDuplicate = selectedResult ? alreadySubmitted(selectedResult) : false;
-
+    // Only once the feedback of the submission itself is gone, so after selecting something else.
+    const isDuplicate = Boolean(selectedResult) && !submitStatus && alreadySubmitted(selectedResult);
     // AVS: is the currently previewed scene already submitted in this session?
     // Drives the "submitted" preview overlay and disables re-submitting it.
     const selectedSubmitted = Boolean(
@@ -1213,7 +1215,7 @@ function App() {
             <header className="app-header">
                 <div className="app-header-left">
                     <h1>
-                        CLIMB, Multi-Signal Keyframe Retrieval with Collaborative Ad-Hoc Search
+                        CLIMB, Multi-Signal Keyframe Retrieval with Team-Based Collaboration
                     </h1>
                 </div>
 
@@ -1266,7 +1268,9 @@ function App() {
                         <span className="dres-login-dot"/>
                         {team ? `Team · ${team.name}` : "Join Team"}
                     </button>
-                    {team && <TeamInbox hints={team.hints || []} onOpen={openHint}/>}
+                    {team && (
+                        <TeamInbox key={team.name} teamName={team.name} hints={team.hints || []} onOpen={openHint}/>
+                    )}
                     <BackendStatusDot apiUrl={API_URL}/>
                 </div>
             </header>
@@ -1420,7 +1424,9 @@ function App() {
                                     <img className="submitted-preview-bg" src={selectedResult.thumbnail_url} alt=""/>
                                     <div className="submitted-preview-overlay">
                                         <div className="submitted-preview-check">✓</div>
-                                        <div className="submitted-preview-label">Already submitted</div>
+                                        <div className="submitted-preview-label">
+                                            {submitStatus ? "Submitted" : "Already submitted"}
+                                        </div>
                                     </div>
                                 </div>
                             ) : (
@@ -1442,7 +1448,8 @@ function App() {
                                     onChange={handleTimeChange}
                                     disabled={submitStatus === "submitting"}
                                 />
-                                {/* if already submitted, we can see it */}
+                                {/* what DRES said, and when coming back later only that it was submitted */}
+                                <SubmitResult status={submitStatus} message={submitMessage}/>
                                 {isDuplicate && (
                                     <div className="duplicate-warning">Already submitted this shot!</div>
                                 )}
@@ -1488,12 +1495,6 @@ function App() {
                                         recordingId={recording.recordingId}
                                         onSend={teamApi.sendHint}
                                     />
-                                )}
-
-                                {submitMessage && (
-                                    <div className={`submit-result-box ${submitStatus || ""}`}>
-                                        {submitMessage}
-                                    </div>
                                 )}
                             </div>
                             {/*  film tape under the video, every keyframe of the video */}

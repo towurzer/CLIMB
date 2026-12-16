@@ -3,9 +3,22 @@ import {hintLine} from "../hints";
 
 const clock = (ts) => new Date(ts).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 
-/** Every hint of the team, newest first; clicking one opens it like the popup does. */
-function TeamInbox({hints, onOpen}) {
+/**
+ * Every hint of the team, newest first; clicking one opens it like the popup does. Clearing hides
+ * what is there now in this browser only, also after a reload. The teammates keep theirs.
+ */
+function TeamInbox({teamName, hints: allHints, onOpen}) {
+    const storageKey = `climb-inbox-cleared:${teamName.toLowerCase()}`;
     const [open, setOpen] = useState(false);
+    // When the newest cleared hint was sent, by the clock of the team service
+    const [clearedUpTo, setClearedUpTo] = useState(() => Number(localStorage.getItem(storageKey)) || 0);
+    const hints = allHints.filter((hint) => hint.ts > clearedUpTo);
+
+    const clear = () => {
+        const newest = Math.max(...hints.map((hint) => hint.ts));
+        localStorage.setItem(storageKey, newest);
+        setClearedUpTo(newest);
+    };
     const box = useRef(null);
 
     useEffect(() => {
@@ -30,8 +43,16 @@ function TeamInbox({hints, onOpen}) {
             </button>
             {open && (
                 <div className="team-inbox-panel">
+                    {hints.length > 0 && (
+                        <div className="team-inbox-head">
+                            <button className="team-inbox-clear" onClick={clear}
+                                    title="Only for you, your teammates keep theirs">
+                                Clear inbox
+                            </button>
+                        </div>
+                    )}
                     {hints.length === 0 ? (
-                        <div className="team-inbox-empty">No hints yet.</div>
+                        <div className="team-inbox-empty">No hints.</div>
                     ) : hints.map((hint) => (
                         <button key={hint.id} className="team-inbox-item" onClick={() => {
                             setOpen(false);

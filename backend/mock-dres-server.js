@@ -9,6 +9,7 @@
  *   node backend/mock-dres-server.js            # port 8080
  *   MOCK_DRES_PORT=9090 node ...                # somewhere else
  *   MOCK_REQUIRE_COLLECTION=0 node ...          # accept payloads without a collection name
+ *   MOCK_EVALUATION_NAME=MMM2027 node ...       # instead of IVADL26
  *
  * Test hooks, all outside /api so they can never collide with the real surface:
  *   POST /mock/verdict     {verdict, httpStatus}  what the next submissions answer
@@ -24,6 +25,7 @@ app.use(express.json());
 
 const PORT = process.env.MOCK_DRES_PORT || 8080;
 const REQUIRE_COLLECTION = process.env.MOCK_REQUIRE_COLLECTION !== '0';
+const EVALUATION_NAME = process.env.MOCK_EVALUATION_NAME || 'IVADL26';
 
 const USERS = {admin: 'password'};
 const DEFAULTS = {
@@ -47,7 +49,7 @@ let state = structuredClone(DEFAULTS);
 let submissions = [];
 
 const EVALUATIONS = [
-    {id: 'eval-ivadl26', name: 'IVADL26', status: 'ACTIVE', templateId: 'tpl-1'},
+    {id: `eval-${EVALUATION_NAME.toLowerCase()}`, name: EVALUATION_NAME, status: 'ACTIVE', templateId: 'tpl-1'},
     {id: 'eval-other', name: 'SomeOtherEvaluation', status: 'ACTIVE', templateId: 'tpl-2'}
 ];
 

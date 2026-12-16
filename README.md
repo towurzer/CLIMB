@@ -118,8 +118,12 @@ Type what you are looking for and hit Enter. Plain words search everything. Hove
 rest: `text:` for text on screen, `said:` for speech, `tag:`, `video:` / `-video:`, and `A >> B` for one thing after
 another, all explained in [1.9](#19-how-searching-actually-works). Tab writes those filters for you: `text:`, Tab again
 makes it `said:`, then `tag:` and so on, and whatever you typed behind it stays. After a space Tab starts a new one, so
-filters combine. Clicking into the box shows your recent searches, Tab, Space twice or Ctrl+K gets you back into it, Esc out
-again. What you typed is still there when you come back from Browse, so fixing a query does not mean retyping it.
+filters combine. For a sequence, Shift+Enter puts in the `>>`, and Shift+Tab after it copies the stage before, one word
+per press, so you do not type the same context twice: `video game character on a balcony`, Shift+Enter, Shift+Tab three
+times, `walking through a door`, and the second stage is `video game character walking through a door`. Words you type in
+between do not count, and a copied word you delete is the next one again. Clicking into the box shows your recent
+searches, Tab, Space twice or Ctrl+K gets you back into it, Esc out again. What you typed is still there when you come
+back from Browse, so fixing a query does not mean retyping it.
 
 Under the box sit the dataset dropdown and the sources. At VBS the task tells you which collection it is from, so pick
 it, and the other two cannot put look-alikes on your page. The tickboxes decide what gets searched at all: Visual (the
@@ -194,6 +198,8 @@ And since nobody wins a competition by aiming a mouse, all of it works from the 
 | L | "Loop segment" on and off |
 | Tab / Space Space / Ctrl+K | Into the search box. Tab and Space twice also work from Browse, except inside the fullscreen keyframes, where they leave you alone |
 | Tab, in the search box | The next filter |
+| Shift+Enter, in the search box | Adds the `>>` for the next stage. Enter alone searches |
+| Shift+Tab, in the search box | After a `>>`: the next word of the stage before it. In the first stage: the previous filter |
 | Esc | Cancels "Yes, submit!", else deselects, and gets you out of a text field |
 
 None of the plain keys fire while you are typing in a text field, otherwise you could not search for a dog. Ctrl+number
@@ -202,9 +208,10 @@ thing).
 
 <img src="readme_images/similarity_search.png" alt="similarity_search.png" width="500"/>
 
-Every submission shows a result box with the DRES status code, a plain language summary and the verdict,
-e.g. 200 · Accepted & graded · CORRECT. Green means a correct verdict, red a wrong or rejected one, and amber
-(202 · Accepted - awaiting verdict) means DRES took the submission but hasn't judged it yet.
+Every submission shows a result box above the submit button: the verdict on the first line, e.g. CORRECT, and under
+"Info:" the rest of what DRES said (status code, a plain language summary, its own text). Green means a correct verdict,
+red a wrong or rejected one, and amber (202, Accepted - awaiting verdict) means DRES took the submission but hasn't
+judged it yet. Come back to that keyframe later and the box is replaced by "Already submitted this shot!".
 
 ### Browsing
 
@@ -224,9 +231,10 @@ it just waits half a second to see if a second one is coming.
 
 ### AVS
 
-Every submission shows a result box with the DRES status code, a plain language summary and the verdict, 
-e.g. 200 · Accepted & graded · CORRECT. Green means a correct verdict, red a wrong or rejected one, and amber 
-(202 · Accepted - awaiting verdict) means DRES took the submission but hasn't judged it yet.
+Every submission shows a result box above the submit button: the verdict on the first line, e.g. CORRECT, and under
+"Info:" the rest of what DRES said (status code, a plain language summary, its own text). Green means a correct verdict,
+red a wrong or rejected one, and amber (202, Accepted - awaiting verdict) means DRES took the submission but hasn't
+judged it yet. Come back to that keyframe later and the box is replaced by "Already submitted this shot!".
 
 Working together starts with **Join Team** in the top bar, next to "Login to DRES". Pick your team from the list (each
 one says how long it has left, a team nobody used for a week is gone) or type a new name, give the password and your
@@ -240,6 +248,7 @@ have a look at 00191 · 00:12.40", and a red frame around the whole window. Both
 someone deep in their own search has to decide to ignore a hint, not miss it. Clicking the popup opens that video in
 the fullscreen keyframe browser, scrolled to the keyframe and with it selected (or at the top with nothing selected,
 when only the video was sent); the × ignores it. Every hint also lands in the inbox next to the team button.
+"Clear inbox" in there empties it for you only, your teammates keep theirs.
 
 For Ad-hoc Video Search (AVS) tasks, switch the KIS/AVS toggle in the top bar (next to Search/Browse) to AVS. That
 also unticks OCR and Info, which do not help on AVS topics (see "Turning a signal off"); tick them back by hand if a
@@ -366,7 +375,7 @@ frontend/
         useTeam.js          # the team connection, its poll, which hints are new
         hints.js            # how a hint reads: "Anna: have a look at 00191 · 00:12.40"
         sources.js          # the signal tickboxes, and which start unticked for which dataset and task
-        shortcuts.js        # the keyboard: which key is which on any layout, arrow keys by row, Tab through the filters
+        shortcuts.js        # the keyboard: which key is which on any layout, arrow keys by row, the keys of the search box
         components/
             SearchBar.jsx   # Search input with history
             ResultsGrid.jsx # Thumbnail grid of results
@@ -375,6 +384,7 @@ frontend/
             KeyframeTime.jsx # editable keyframe time fields
             VideoBrowser.jsx# Browse all videos
             VqaAnswer.jsx   # VQA answer input + DRES submit buttons
+            SubmitResult.jsx # what DRES answered, for the submit button and the VQA block
             SubmissionLog.jsx # Submission history log
             AvsSessionBar.jsx # the AVS session: code, counts, New session
             TeamLoginModal.jsx # Join Team: create or join, username
@@ -751,6 +761,13 @@ python main.py purge                           # throws away what is no longer n
 
 How the videos are actually reachable is your business, not the pipeline's , set `CLIMB_FETCH_COMMAND` to
 whatever works (`rsync -a --partial {source} {dest}` by default, but scp, curl or cp are all fine).
+
+If the server cannot reach the videos but you can reach the server (they are on a drive at your desk, say), skip the
+queue and push instead: copy them straight into the server's `work/raw` and keep running `python main.py run`. It
+ingests whatever has turned up there (for ids its collection has scene files for), and its purge deletes each video
+once its keyframes are selected, so `work/raw` stays a small buffer. Use rsync without `--inplace`: it writes under a
+hidden temp name and renames when the file is complete, and hidden files are never picked up, so `run` cannot catch a
+video half-sent. This only works while the queue is empty, because a non-empty one restricts `run` to the queued ids.
 
 `purge` is careful rather than clever. It does not wait for the whole pipeline to finish before freeing
 anything, because the working set is what your SSD is spent on:
@@ -1603,7 +1620,7 @@ npm start
 Submitting to a server that does not exist yet is hard to practice, so there is a fake one:
 
 ```bash
-node backend/mock-dres-server.js     # port 8080, log in with admin / password
+node backend/mock-dres-server.js     # port 8080, evaluation IVADL26 (MOCK_EVALUATION_NAME), log in with admin / password
 ```
 
 It implements the v2 client API CLIMB actually calls , login, `evaluation/list`, `evaluation/currentTask`,

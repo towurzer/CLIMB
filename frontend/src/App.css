@@ -945,6 +945,16 @@ body {
     min-height: 42px;
 }
 
+.submit-result-headline {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.submit-result-info {
+    padding-left: 24px;
+    overflow-wrap: anywhere;
+}
+
 .submit-result-box.success {
     border-color: #3a8;
     background: rgba(58, 170, 136, 0.12);
@@ -2016,6 +2026,32 @@ The timecode is what tells them apart. */
     border: 1px solid #333;
     border-radius: 8px;
     box-shadow: 0 8px 26px rgba(0, 0, 0, 0.6);
+}
+
+.team-inbox-head {
+    position: sticky;
+    top: 0;
+    display: flex;
+    justify-content: flex-end;
+    padding: 6px 8px;
+    background: #1b1b1b;
+    border-bottom: 1px solid #333;
+}
+
+.team-inbox-clear {
+    padding: 4px 10px;
+    background: none;
+    border: 1px solid #444;
+    border-radius: 6px;
+    color: #bbb;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.team-inbox-clear:hover {
+    border-color: #e05a5a;
+    color: #fff;
 }
 
 .team-inbox-empty {

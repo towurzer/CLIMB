@@ -89,3 +89,63 @@ export function cycleFilter(value, caret, filters, step = 1) {
     const swapped = before.slice(0, start) + next + before.slice(start + current[2].length);
     return {value: swapped + after, caret: swapped.length};
 }
+
+// The `>>` between two stages with its window, `>>(d120)`. Quoted text matches as a whole, so a `>>`
+// inside quotes does not count, the same as in query_parser.py.
+const QUOTE_OR_SEPARATOR = /"[^"]*"?|>>(?:\s*\(\s*d?\s*\d+\s*(?:ms|s)?\s*\))?/g;
+
+/**
+ * Shift+Enter in the search bar: a `>>` at the caret, which starts the next stage. Nothing happens
+ * where the stage in front of the caret is still empty.
+ */
+export function startStage(value, caret) {
+    const before = value.slice(0, caret).trimEnd();
+    const last = [...before.matchAll(QUOTE_OR_SEPARATOR)].pop();
+    const emptyStage = last?.[0].startsWith(">>") && last.index + last[0].length === before.length;
+    if (!before || emptyStage) return {value, caret};
+    const extended = `${before} >> `;
+    return {value: extended + value.slice(caret).trimStart(), caret: extended.length};
+}
+
+// A quoted phrase is one word. `video:` and `-video:` hold for every stage, so there is no copying them.
+const wordsOf = (stage) =>
+    (stage.match(/(?:[^\s"]|"[^"]*"?)+/g) ?? []).filter((word) => !/^-?video:/i.test(word));
+
+/**
+ * How many of the `copied` words of `source` are behind us, going by what is left of them in `own`:
+ * up to the last one that is still there. Less than half of them left is a stage written anew that
+ * only happens to share a word, so that starts over.
+ */
+function wordsDone(source, own, copied) {
+    let typed = 0;
+    while (typed < own.length && own[typed] === source[typed]) typed++;
+    let done = 0;
+    let left = 0;
+    let from = 0;
+    for (let i = 0; i < copied; i++) {
+        const at = own.indexOf(source[i], from);
+        if (at < 0) continue;
+        from = at + 1;
+        left++;
+        if (left * 2 > i) done = i + 1;
+    }
+    return Math.max(typed, done);
+}
+
+/**
+ * Shift+Tab in a later stage of a sequence: the next word of the stage before it, put in at the
+ * caret. `copied` is how many the presses so far have taken, words typed in between do not count.
+ * Null in the first stage.
+ */
+export function copyNextWord(value, caret, copied) {
+    const before = value.slice(0, caret);
+    const separators = [...before.matchAll(QUOTE_OR_SEPARATOR)].filter(([match]) => match.startsWith(">>"));
+    const separator = separators.pop();
+    if (!separator) return null;
+    const endOf = (match) => (match ? match.index + match[0].length : 0);
+    const source = wordsOf(before.slice(endOf(separators.pop()), separator.index));
+    const done = wordsDone(source, wordsOf(before.slice(endOf(separator))), Math.min(copied, source.length));
+    if (done >= source.length) return {value, caret, copied: done};
+    const extended = `${before}${/\s$/.test(before) ? "" : " "}${source[done]} `;
+    return {value: extended + value.slice(caret).trimStart(), caret: extended.length, copied: done + 1};
+}

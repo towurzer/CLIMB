@@ -1,6 +1,6 @@
 import {useState, useRef, useEffect, useLayoutEffect} from "react";
 import {COLLECTIONS, sourcesFor} from "../sources";
-import {cycleFilter} from "../shortcuts";
+import {copyNextWord, cycleFilter, startStage} from "../shortcuts";
 
 // The query syntax has nowhere else to be discovered, so it hangs off the input as a tooltip.
 const SYNTAX_HELP = [
@@ -18,6 +18,8 @@ const SYNTAX_HELP = [
     "somewhere in the same video.",
     "",
     "Tab adds a filter, Tab again swaps it for the next one.",
+    "Shift+Enter adds the >>.",
+    "Shift+Tab after a >> copies the stage before it, word by word.",
 ].join("\n");
 
 const FILTERS = ["text:", "said:", "tag:", "video:", "-video:"];
@@ -32,12 +34,25 @@ function SearchBar({input, onInputChange, focusRequested, onFocused, onSearch, l
     const wrapperRef = useRef(null);
     // Setting a controlled input's value puts the caret at the end, Tab can happen mid-text.
     const caretAfterRender = useRef(null);
+    // How many words of the previous stage Shift+Tab has copied
+    const copiedWords = useRef(0);
 
     useLayoutEffect(() => {
         if (caretAfterRender.current === null) return;
         inputRef.current?.setSelectionRange(caretAfterRender.current, caretAfterRender.current);
+        // Typing scrolls a query that is wider than the box along, setting the value does not.
+        if (inputRef.current && caretAfterRender.current === input.length) {
+            inputRef.current.scrollLeft = inputRef.current.scrollWidth;
+        }
         caretAfterRender.current = null;
     }, [input]);
+
+    const edit = (next) => {
+        // Nothing to add
+        if (next.value === input) return;
+        caretAfterRender.current = next.caret;
+        onInputChange(next.value);
+    };
 
     // Focus search bar with Ctrl+K shortcut
     useEffect(() => {
@@ -100,12 +115,17 @@ function SearchBar({input, onInputChange, focusRequested, onFocused, onSearch, l
                     }}
                     onKeyDown={(e) => {
                         if (e.key === "Escape") setShowHistory(false);
-                        if (e.key === "Tab" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                        if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+                        const caret = e.currentTarget.selectionEnd;
+                        if (e.key === "Enter" && e.shiftKey) {
                             e.preventDefault();
-                            const next = cycleFilter(input, e.currentTarget.selectionEnd,
-                                filtersFor(collection), e.shiftKey ? -1 : 1);
-                            caretAfterRender.current = next.caret;
-                            onInputChange(next.value);
+                            edit(startStage(input, caret));
+                        }
+                        if (e.key === "Tab") {
+                            e.preventDefault();
+                            const copy = e.shiftKey ? copyNextWord(input, caret, copiedWords.current) : null;
+                            if (copy) copiedWords.current = copy.copied;
+                            edit(copy ?? cycleFilter(input, caret, filtersFor(collection), e.shiftKey ? -1 : 1));
                         }
                     }}
                     placeholder="Describe what you're looking for, or A >> B for a sequence... (Tab, Space Space or Ctrl+K, then Tab for filters)"
