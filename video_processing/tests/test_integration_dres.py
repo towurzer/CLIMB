@@ -95,11 +95,13 @@ def test_connect_falls_back_to_the_first_evaluation_and_says_so(backend, dres):
     assert "not found" in body["message"]
 
 
-def test_status_reports_the_connection(backend, connected):
+def test_status_reports_the_connection(backend, dres, connected):
     status, body = get_json(f"{backend}/climb/dres/status")
     assert status == 200
     assert body["connected"] is True
     assert body["evaluation_id"] == "eval-ivadl26"
+    assert body["evaluation_name"] == "IVADL26"
+    assert body["dres_url"] == dres
 
 
 # --- the mediaItemCollectionName derivation (WP11) -----------------------------------------------

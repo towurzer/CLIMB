@@ -60,13 +60,10 @@ function createSession(name) {
     return session;
 }
 
-function recordScene(code, {scene_id, video_id, start_frame, end_frame, status, user}) {
-    if (scene_id === undefined || scene_id === null) return false;
-    const session = getSession(code);
-    if (!session) return false;
-
+/** Puts a submission into a session's scenes, also used by the backend on its copy of a session. */
+function addSubmission(scenes, {scene_id, video_id, start_frame, end_frame, status, user}) {
     const key = sceneKey(scene_id);
-    const existing = session.scenes.get(key);
+    const existing = scenes.get(key);
     const incoming = status || "INDETERMINATE";
     const submitter = user || null;
 
@@ -79,7 +76,7 @@ function recordScene(code, {scene_id, video_id, start_frame, end_frame, status, 
     // Merge rather than replace.
     const pick = (next, prev) => (next === undefined || next === null ? prev : next);
 
-    session.scenes.set(key, {
+    scenes.set(key, {
         scene_id,
         video_id: pick(video_id, existing?.video_id),
         start_frame: pick(start_frame, existing?.start_frame),
@@ -89,6 +86,13 @@ function recordScene(code, {scene_id, video_id, start_frame, end_frame, status, 
         submissions: [...submissions.filter((s) => s !== before), own],
         ts: Date.now()
     });
+}
+
+function recordScene(code, scene) {
+    if (scene.scene_id === undefined || scene.scene_id === null) return false;
+    const session = getSession(code);
+    if (!session) return false;
+    addSubmission(session.scenes, scene);
     return true;
 }
 
@@ -102,22 +106,19 @@ function recordSceneSafe(code, scene) {
 }
 
 /**
- * Public snapshot for the frontend:
+ * The part of a snapshot that follows from the scenes:
  *
  * - what was submitted, and by whom (scenes)
  * - which videos have a submission that is not rejected (coveredVideos)
  * - the counter
- * - how long until this session idles out
  */
-function serializeSession(session) {
-    const scenes = [...session.scenes.values()];
+function describeScenes(scenesByKey) {
+    const scenes = [...scenesByKey.values()];
     const coveredVideos = [...new Set(
         scenes.filter((s) => holdsVideo(s.status)).map((s) => s.video_id)
     )];
     const distinctVideos = new Set(scenes.map((s) => s.video_id)).size;
     return {
-        code: session.code,
-        name: session.name,
         scenes: scenes.map((s) => ({
             scene_id: s.scene_id,
             video_id: s.video_id,
@@ -128,7 +129,16 @@ function serializeSession(session) {
             submissions: s.submissions
         })),
         coveredVideos,
-        counts: {instances: scenes.length, distinctVideos},
+        counts: {instances: scenes.length, distinctVideos}
+    };
+}
+
+/** Public snapshot for the frontend, with how long until this session idles out. */
+function serializeSession(session) {
+    return {
+        code: session.code,
+        name: session.name,
+        ...describeScenes(session.scenes),
         expiresInMs: Math.max(0, IDLE_TIMEOUT_MS - (Date.now() - session.lastActivity))
     };
 }
@@ -162,8 +172,10 @@ module.exports = {
     createSession,
     getSession,
     peekSession,
+    addSubmission,
     recordScene,
     recordSceneSafe,
+    describeScenes,
     serializeSession,
     listSessions
 };

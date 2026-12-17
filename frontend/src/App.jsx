@@ -40,6 +40,22 @@ const API_URL = backendHost.startsWith("http://") || backendHost.startsWith("htt
     ? backendHost
     : `http://${backendHost}:${backendPort}`;
 
+// The scene and keyframe a hint points at. Null when it names only the video, or cannot be found.
+async function findHintKeyframe(hint) {
+    if (hint.keyframe_id == null) return null;
+    try {
+        const res = await fetch(`${API_URL}/climb/videos/${encodeURIComponent(hint.video_id)}/scenes`);
+        const data = await res.json();
+        for (const scene of data.scenes || []) {
+            const keyframe = (scene.keyframes || []).find((k) => k.keyframe_id === hint.keyframe_id);
+            if (keyframe) return {scene, keyframe};
+        }
+    } catch (err) {
+        console.error("Looking up the hint's keyframe failed:", err);
+    }
+    return null;
+}
+
 function App() {
     // memory variables - calling set... and react changes everything based on the other variable
     const [mode, setMode] = useState("search");
@@ -532,6 +548,21 @@ function App() {
         }
     }, [dresUrl, dresUsername, dresPassword, dresName]);
 
+    // On load: the backend holds the DRES login, so one made before a page reload is still there
+    useEffect(() => {
+        fetch(`${API_URL}/climb/dres/status`)
+            .then((res) => res.json())
+            .then((data) => {
+                if (!data.connected) return;
+                setDresConnected(true);
+                setDresStatus("Connected to DRES");
+                setDresEvaluation({id: data.evaluation_id, name: data.evaluation_name});
+                setDresName(data.evaluation_name || data.evaluation_id);
+                setDresUrl(data.dres_url);
+            })
+            .catch((err) => console.error("DRES status failed:", err));
+    }, []);
+
     // Fold a session snapshot from the backend into local hide/mark state
     const applyAvsSession = useCallback((data) => {
         setAvsExpiredCode(null);
@@ -700,12 +731,10 @@ function App() {
         if (landing) handleShotSelect(landing.scene, landing.keyframe);
     }, [recording.scenes, handleShotSelect]);
 
-    //Submit to DRES  - calles after clicking on submit button
-    // the times come from the keyframe time fields, not from the result itself
-    const handleSubmit = useCallback(async (result, startTimeMs, endTimeMs) => {
-        setSubmitStatus("submitting");
-        setSubmitMessage({headline: "Submitting to DRES..."});
-        setConfirmSubmit(false);
+    // Sends one segment to DRES and, in AVS, into the session, and logs it. Returns what DRES
+    // answered: {state, message, delivered}.
+    const sendSegment = useCallback(async (result, startTimeMs, endTimeMs) => {
+        let outcome;
         // what is submitted
         const entry = {
             type: "segment",
@@ -738,13 +767,10 @@ function App() {
                 }),
             });
             const data = await res.json();
-            const {state, message} = res.ok
+            outcome = res.ok
                 ? describeDresResult(data)
                 : describeDresError(data, "DRES Submission failed");
-            entry.status = state;
             entry.delivered = res.ok;
-            setSubmitStatus(state);
-            setSubmitMessage(message);
             // AVS: a correct / awaiting-verdict submission is hidden from my results
             // (poll confirms). Mark it locally now, but KEEP it selected so
             // the preview and filmstrip stay put and show a persistent "submitted"
@@ -755,17 +781,27 @@ function App() {
         } catch (err) {
             // it did not work
             console.error("DRES submit failed:", err);
-            const {state, message} = describeDresError(
+            outcome = describeDresError(
                 null,
                 `DRES Submission failed: ${err.message || "Please check DRES connection."}`
             );
-            entry.status = state;
-            setSubmitStatus(state);
-            setSubmitMessage(message);
         }
+        entry.status = outcome.state;
         // for our submitted array
         setSubmissions((prev) => [entry, ...prev]);
+        return {...outcome, delivered: Boolean(entry.delivered)};
     }, [taskMode, isAvs, avsSession]);
+
+    //Submit to DRES  - calles after clicking on submit button
+    // the times come from the keyframe time fields, not from the result itself
+    const handleSubmit = useCallback(async (result, startTimeMs, endTimeMs) => {
+        setSubmitStatus("submitting");
+        setSubmitMessage({headline: "Submitting to DRES..."});
+        setConfirmSubmit(false);
+        const {state, message} = await sendSegment(result, startTimeMs, endTimeMs);
+        setSubmitStatus(state);
+        setSubmitMessage(message);
+    }, [sendSegment]);
 
     // First step of a submission, from the button or Ctrl+Enter: asks "Yes, submit!".
     const requestSubmit = () => {
@@ -879,27 +915,35 @@ function App() {
     // keyframe selected, or nothing selected when only the video was sent.
     const openHint = useCallback(async (hint) => {
         const selectedBefore = selectedResult;
-        let selected = false;
-        if (hint.keyframe_id != null) {
-            try {
-                const res = await fetch(`${API_URL}/climb/videos/${encodeURIComponent(hint.video_id)}/scenes`);
-                const data = await res.json();
-                for (const scene of data.scenes || []) {
-                    const keyframe = (scene.keyframes || []).find((k) => k.keyframe_id === hint.keyframe_id);
-                    if (keyframe) {
-                        setSelectedResult(null);
-                        handleShotSelect(scene, keyframe);
-                        selected = true;
-                        break;
-                    }
-                }
-            } catch (err) {
-                console.error("Opening the hint's keyframe failed:", err);
-            }
-        }
-        if (!selected) setSelectedResult(null);
-        handleBrowseAllShots(hint.video_id, selected ? hint.keyframe_id : null, selectedBefore);
+        const found = await findHintKeyframe(hint);
+        setSelectedResult(null);
+        if (found) handleShotSelect(found.scene, found.keyframe);
+        handleBrowseAllShots(hint.video_id, found ? hint.keyframe_id : null, selectedBefore);
     }, [selectedResult, handleShotSelect, handleBrowseAllShots]);
+
+    // Submits a teammate's keyframe straight from the popup. Nothing on screen moves, and the answer
+    // is only in the submission log. One that did not go through says why and keeps its popup.
+    const submitHint = useCallback(async (hint) => {
+        const found = await findHintKeyframe(hint);
+        let outcome = {message: {headline: "Keyframe not found, click the popup to open the video"}};
+        if (found) {
+            const {scene, keyframe} = found;
+            const at = snapMsToFrame(keyframeMs({...keyframe, fps: scene.fps}), scene.fps);
+            outcome = await sendSegment({...scene, keyframe_id: keyframe.keyframe_id}, at, at);
+        }
+        if (outcome.delivered) {
+            dismissIncoming(hint.id);
+            return;
+        }
+        const {headline, info} = outcome.message;
+        setSnackbar({
+            visible: true,
+            message: `${hint.video_id} not submitted: ${[headline, info].filter(Boolean).join(" · ")}`,
+            type: "error",
+            raw: null
+        });
+        setTimeout(() => setSnackbar((s) => ({...s, visible: false})), 7000);
+    }, [sendSegment, dismissIncoming]);
 
     const handleSearchFocused = useCallback(() => setSearchFocusRequested(false), []);
 
@@ -1223,7 +1267,7 @@ function App() {
 
                 <div className="app-header-right">
                     {snackbar.visible && (
-                        <div className={`snackbar ${snackbar.type || "info"}`}>
+                        <div className={`snackbar ${snackbar.type || "info"} ${popups.length ? "above-popup" : ""}`}>
                             {snackbar.raw ? (
                                 <pre>{JSON.stringify(snackbar.raw, null, 2)}</pre>
                             ) : (
@@ -1291,6 +1335,7 @@ function App() {
                     dismissIncoming(hint.id);
                     openHint(hint);
                 }}
+                onSubmit={submitHint}
                 onDismiss={dismissIncoming}
             />
             <DresLoginModal

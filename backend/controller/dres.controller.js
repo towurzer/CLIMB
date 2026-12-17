@@ -7,7 +7,8 @@ let dresState = {
     connected: false,
     dres_url: "https://vbs.videobrowsing.org",
     sessionId: null,
-    evaluationId: null
+    evaluationId: null,
+    evaluationName: null
 };
 
 // DRES answers every submission with a meaningful HTTP status, see https://raw.githubusercontent.com/dres-dev/DRES/master/doc/oas-client.json; under "/api/v2/submit/{evaluationId}"
@@ -214,6 +215,7 @@ exports.dresStatus = async (req, res) => {
     res.status(200).json({
         connected: dresState.connected,
         evaluation_id: dresState.evaluationId,
+        evaluation_name: dresState.evaluationName,
         dres_url: dresState.dres_url
     });
 };

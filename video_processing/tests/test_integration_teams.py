@@ -7,6 +7,7 @@ Spawns its own service and backends, like test_integration_avs_service.py. The s
 additionally need the mock DRES server, the search one also the worker and the database.
 """
 
+import signal
 import time
 
 import pytest
@@ -299,6 +300,53 @@ def test_following_a_teammate_does_not_tell_the_team_again(submitting):
     submit(ben, dres, code, scene_id=4243)
     submit(ben, dres, code, video_id="00044", scene_id=5)
     assert [(h["user"], h["video_id"]) for h in hints_of(anna, 2)] == [("Ben", "00044"), ("Anna", "00043")]
+
+
+def wait_for(condition, timeout=10.0):
+    deadline = time.time() + timeout
+    while not condition():
+        assert time.time() < deadline, "did not happen in time"
+        time.sleep(0.05)
+
+
+def my_videos(backend):
+    return sorted(team_of(backend)["session"]["mine"]["videos"])
+
+
+def test_a_submission_counts_here_while_the_service_is_down(submitting, two):
+    anna, ben, dres, code = submitting
+    submit(ben, dres, code, video_id="00007", scene_id=77)
+    hints_of(anna, 1)
+    two[3].stop()
+
+    submit(anna, dres, code)
+    submit(anna, dres, code, video_id="00044", scene_id=5)
+    # Every poll from now on, not just the first one
+    for _ in range(3):
+        team = team_of(anna)
+        assert team["collab"] == "offline"
+        assert sorted(team["session"]["mine"]["videos"]) == ["00043", "00044"]
+        assert team["session"]["teamHits"] == {"00007": [{"user": "Ben", "status": "CORRECT"}]}
+        assert team["session"]["counts"] == {"instances": 3, "distinctVideos": 3}
+    # The same without a team login, where the browser asks for the session itself
+    _, session = get_json(f"{anna}/climb/avs/session/{code}")
+    assert sorted(session["mine"]["videos"]) == ["00043", "00044"]
+
+
+def test_the_team_gets_it_once_the_service_answers_again(submitting, two):
+    anna, ben, dres, code = submitting
+    service = two[3].process
+    service.send_signal(signal.SIGSTOP)  # gone without losing its memory, as when the network drops
+    try:
+        submit(anna, dres, code)
+        submit(anna, dres, code, video_id="00044", scene_id=5)
+        assert my_videos(anna) == ["00043", "00044"]
+    finally:
+        service.send_signal(signal.SIGCONT)
+
+    wait_for(lambda: team_of(anna) and sorted(team_of(ben)["session"]["teamHits"]) == ["00043", "00044"])
+    assert my_videos(anna) == ["00043", "00044"]
+    assert team_of(ben)["session"]["counts"] == {"instances": 2, "distinctVideos": 2}
 
 
 def test_a_hint_sent_by_hand_has_no_result(two):

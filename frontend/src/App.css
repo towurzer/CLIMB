@@ -1111,25 +1111,30 @@ body {
     background: #222;
     color: #fff;
     box-shadow: 0 8px 26px rgba(0, 0, 0, 0.6);
-    font-size: 13px;
+    font-size: 15px;
     max-width: 80%;
     word-break: break-word;
 }
 
+/* clear of a teammate's popup, which sits at the same place */
+.snackbar.above-popup {
+    bottom: 190px;
+}
+
 .snackbar.info {
-    background: rgba(90, 120, 200, 0.12);
+    background: #1c2740;
     color: #bcd5ff;
     border: 1px solid #5b8def;
 }
 
 .snackbar.success {
-    background: rgba(58, 170, 136, 0.12);
+    background: #12352a;
     color: #7ade7a;
     border: 1px solid #3a8;
 }
 
 .snackbar.error {
-    background: rgba(230, 103, 119, 0.12);
+    background: #42191f;
     color: #ff9fb3;
     border: 1px solid #e67;
 }
@@ -2089,14 +2094,34 @@ The timecode is what tells them apart. */
 }
 
 /* A teammate's hint: a red frame around the whole screen and a large red popup, bottom centre.
-   Both stay until the hint is opened or dismissed. */
+   Both are green for an AVS submission. They stay until it is opened, submitted or dismissed. */
+.hint-frame,
+.hint-toast {
+    --hint-line: #ff3b4e;
+    --hint-light: #ff9aa4;
+    --hint-glow: rgba(255, 59, 78, 0.45);
+    --hint-ring: rgba(255, 59, 78, 0.25);
+    --hint-back: #4a0f16;
+    --hint-back-hover: #5c121b;
+}
+
+.hint-frame.submission,
+.hint-toast.submission {
+    --hint-line: #2fbf71;
+    --hint-light: #8fe3b4;
+    --hint-glow: rgba(47, 191, 113, 0.45);
+    --hint-ring: rgba(47, 191, 113, 0.25);
+    --hint-back: #0d3b25;
+    --hint-back-hover: #114a2f;
+}
+
 .hint-frame {
     position: fixed;
     inset: 0;
     z-index: 1140;
     pointer-events: none;
-    border: 6px solid #ff3b4e;
-    box-shadow: inset 0 0 40px rgba(255, 59, 78, 0.45);
+    border: 6px solid var(--hint-line);
+    box-shadow: inset 0 0 40px var(--hint-glow);
     animation: hint-pulse 1.2s ease-in-out infinite;
 }
 
@@ -2110,10 +2135,10 @@ The timecode is what tells them apart. */
     width: min(720px, calc(100vw - 32px));
     /* right padding keeps the text clear of the × in the corner */
     padding: 18px 60px 18px 22px;
-    background: #4a0f16;
-    border: 3px solid #ff3b4e;
+    background: var(--hint-back);
+    border: 3px solid var(--hint-line);
     border-radius: 12px;
-    box-shadow: 0 0 0 4px rgba(255, 59, 78, 0.25), 0 12px 40px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 0 0 4px var(--hint-ring), 0 12px 40px rgba(0, 0, 0, 0.7);
     color: #fff;
     font-size: 17px;
     cursor: pointer;
@@ -2121,12 +2146,12 @@ The timecode is what tells them apart. */
 }
 
 .hint-toast:hover {
-    background: #5c121b;
+    background: var(--hint-back-hover);
 }
 
 @keyframes hint-pulse {
     50% {
-        border-color: #ff9aa4;
+        border-color: var(--hint-light);
     }
 }
 
@@ -2149,7 +2174,7 @@ The timecode is what tells them apart. */
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #ff9aa4;
+    color: var(--hint-light);
 }
 
 .hint-toast-line {
@@ -2165,7 +2190,30 @@ The timecode is what tells them apart. */
 
 .hint-toast-action {
     font-size: 13px;
-    color: #ff9aa4;
+    color: var(--hint-light);
+}
+
+.hint-toast-submit {
+    align-self: center;
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 14px 26px;
+    border: none;
+    border-radius: 8px;
+    background: #fff;
+    color: var(--hint-back);
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.hint-toast-submit:hover:not(:disabled) {
+    background: #d5f5e3;
+}
+
+.hint-toast-submit:disabled {
+    opacity: 0.6;
+    cursor: wait;
 }
 
 .hint-toast-close {

@@ -110,7 +110,8 @@ Once connected the popup shows which evaluation you actually landed on, with its
 matters because DRES falls back to the first available evaluation if the name you asked for does not exist, so the name
 alone does not tell you where your submissions are going. The header button is your status light: a grey dot and "Login
 to DRES" while disconnected, a green dot and "DRES · &lt;evaluation name&gt;" once you are in. Click it again any time to
-reopen the popup and reconnect.
+reopen the popup and reconnect. Reloading the page keeps you logged in, the backend is the one holding the login.
+Restarting the backend does not.
 
 ### Searching
 
@@ -262,9 +263,13 @@ which only changes your own view (and is remembered by your browser):
 - **Mode: highlight** (the default). At the VBS every user is scored on their own, so your teammate's hit does
   nothing for your score until you submit it too. And once you have a video, DRES ignores whatever else you send from it. So a
   video you submitted disappears from your results, and one a teammate submitted gets a yellow frame with their name on
-  it. You also get the same popup as for a hint, "Anna Submitted: 00191 Result: Correct". Click it and you are on the
-  keyframe, ready to copy your friend's homework; × ignores it, and it waits in the inbox. Only the first one to submit a
-  video triggers it, otherwise three people agreeing with each other would be a lot of popups.
+  it. You also get the same popup as for a hint, just in green, "Anna Submitted: 00191 Result: Correct". **Submit** in it
+  copies your friend's homework on the spot: that keyframe goes to DRES under your name, without a "Yes, submit!" and
+  without moving anything on your screen, so you can keep typing. The popup then simply disappears, what DRES said is in
+  the submission log. If it did not go through (not logged in to DRES, for example) the popup stays and a message says
+  why. Want to look first? Click anywhere else on it and you are on the keyframe; × ignores it, and it waits in the
+  inbox. Only the first one to submit a video triggers it, otherwise three people agreeing with each other would be a lot
+  of popups.
 - **Mode: hide**. For when the team is scored as one: a scene anybody submitted is hidden from everyone, and the rest of
   its video is dimmed and marked "covered". No popups, the inbox still gets them.
 
@@ -281,7 +286,8 @@ collaboration works even when everyone runs their own CLIMB on their own laptop 
 want to, because that keeps thumbnails and video on localhost instead of on the venue wifi. If that service ever
 becomes unreachable you get a "collab offline" badge next to the session code and the header light starts blinking
 yellow: you keep the session and every scene already known to be taken, you just stop hearing about new ones until it
-is back. Nothing about searching or submitting changes. If instead the session genuinely expired you get a
+is back. Nothing about searching or submitting changes: what you submit in the meantime still disappears from your
+results, and your team gets to see it once the service is back (highlighted, but without the popup). If instead the session genuinely expired you get a
 "Session XXXX expired" banner - a different message on purpose, because one of them means "wait a moment" and the other
 means "start a new session".
 
@@ -1682,7 +1688,8 @@ Three rules this is built around:
   synchronously. A slow or missing session service cannot slow down a search, and an unknown session just means no
   filtering - showing a scene twice costs one duplicate submission, failing a search costs you the query.
 - **Submitting never depends on it.** The DRES POST goes out first and is what scores; recording the scene into the
-  session happens afterwards, is not awaited, and cannot fail into your submission.
+  session happens afterwards, is not awaited, and cannot fail into your submission. It counts in your own mirror right
+  away; if the service cannot be reached, your backend holds on to it and sends it with the next poll that gets through.
 - **404 and 503 are different answers.** 404 means the session (or team) is really gone. 503 means we could not
   reach the service and have nothing to say, so the team keeps its exclusion list, its session and its hints, and only
   the indicator changes. Collapsing those two would throw away good state over a few seconds of bad wifi.

@@ -496,7 +496,7 @@
     },
     "/climb/dres/status": {
       "get": {
-        "summary": "Check current DRES connection status and active task",
+        "summary": "Check current DRES connection status and evaluation",
         "operationId": "dresStatus",
         "responses": {
           "200": {
@@ -513,9 +513,12 @@
                       "type": "string",
                       "nullable": true
                     },
-                    "active_task": {
+                    "evaluation_name": {
                       "type": "string",
                       "nullable": true
+                    },
+                    "dres_url": {
+                      "type": "string"
                     }
                   }
                 }

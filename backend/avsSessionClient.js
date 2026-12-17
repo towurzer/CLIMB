@@ -32,6 +32,13 @@ console.log(mode === "remote"
 /** code -> {snapshot, scenes: Map<sceneKey, entry>, fetchedAt} */
 const mirror = new Map();
 
+// This operator's submissions the service has not confirmed yet, oldest first: code -> [payload].
+// They are part of the mirror from the start, so they count here while the service is down.
+const unsent = new Map();
+
+// code -> the sendUnsent() under way
+const sending = new Map();
+
 // Last thing we learned about the remote, for /climb/health and the `collab` field.
 let remoteReachable = null; // null = not tried yet
 
@@ -45,12 +52,16 @@ const scenesToMap = (scenes) => new Map(
 
 // Snapshots come off the wire with `scenes` as an array; the read path wants a Map keyed the same
 // way the in-process store keys it, so both modes can share one filter implementation.
-function putMirror(snapshot) {
-    mirror.set(snapshot.code, {
-        snapshot,
-        scenes: scenesToMap(snapshot.scenes),
-        fetchedAt: Date.now()
-    });
+//
+// Returns the snapshot with what is still unsent added to it.
+function putMirror(received) {
+    const scenes = scenesToMap(received.scenes);
+    let snapshot = received;
+    if (unsent.has(received.code)) {
+        for (const submission of unsent.get(received.code)) store.addSubmission(scenes, submission);
+        snapshot = {...received, ...store.describeScenes(scenes)};
+    }
+    mirror.set(snapshot.code, {snapshot, scenes, fetchedAt: Date.now()});
     return snapshot;
 }
 
@@ -104,12 +115,40 @@ function getMirror(code) {
 
 async function refresh(code) {
     const key = String(code).toUpperCase();
+    if (!(await sendUnsent(key))) return {ok: false, status: null};
     const res = await call('get', `/avs/session/${key}`);
     if (res.ok) return {ok: true, snapshot: putMirror(res.data)};
     // Only a definite 404 clears the mirror. If we merely could not reach the service, the last
     // known snapshot is still the best information we have and the team keeps working with it.
     if (res.status === 404) mirror.delete(key);
     return {ok: false, status: res.status};
+}
+
+/**
+ * Hands the service what it has not got yet. False means it still cannot be reached (or a proxy in
+ * front of it answers with a 5xx) and everything is kept for the next try. Any other refusal is
+ * final, the same submission would only be refused again.
+ */
+function sendUnsent(key) {
+    if (sending.has(key)) return sending.get(key);
+    if (!unsent.has(key)) return Promise.resolve(true);
+
+    const run = (async () => {
+        while (unsent.has(key)) {
+            const waiting = unsent.get(key);
+            const res = await call('post', `/avs/session/${key}/scene`, waiting[0]);
+            if (!res.ok && (!res.status || res.status >= 500)) return false;
+            if (!res.ok) console.warn(`AVS session record refused (non-fatal, HTTP ${res.status}):`, res.detail);
+            waiting.shift();
+            if (!waiting.length) unsent.delete(key);
+            // The service hands back the fresh snapshot, so the submitter's own mirror is correct
+            // immediately rather than one poll later.
+            if (res.ok) putMirror(res.data);
+        }
+        return true;
+    })().finally(() => sending.delete(key));
+    sending.set(key, run);
+    return run;
 }
 
 /**
@@ -184,24 +223,24 @@ async function join(code) {
 /**
  * Record a delivered submission. Best-effort by contract: the DRES answer is what scores, and this
  * overlay must never block it, alter it, or throw into it.
+ *
+ * It counts here at once. The service gets it now, or when it can be reached again. Returns whether
+ * the service has it.
  */
 async function record(code, scene) {
-    if (!code) return false;
+    if (!code || scene.scene_id === undefined || scene.scene_id === null) return false;
     const key = String(code).toUpperCase();
     const payload = {...scene, user: scene.user || USER};
 
     if (mode === "local") return store.recordSceneSafe(key, payload);
 
     try {
-        const res = await call('post', `/avs/session/${key}/scene`, payload);
-        if (res.ok) {
-            // The service hands back the fresh snapshot, so the submitter's own mirror is correct
-            // immediately rather than one poll later.
-            putMirror(res.data);
-            return true;
-        }
-        console.warn(`AVS session record failed (non-fatal, HTTP ${res.status || "unreachable"}):`, res.detail);
-        return false;
+        // Into the same array a sendUnsent() under way is working through
+        if (!unsent.has(key)) unsent.set(key, []);
+        unsent.get(key).push(payload);
+        const known = mirror.get(key);
+        if (known) putMirror(known.snapshot);
+        return await sendUnsent(key);
     } catch (err) {
         console.error("AVS session record failed (non-fatal):", err.message);
         return false;
@@ -245,6 +284,7 @@ module.exports = {
     // For teamClient, which talks to the same service and feeds the same mirror
     call,
     putMirror,
+    sendUnsent,
     MIRROR_TTL_MS,
     sceneKey: store.sceneKey,
     holdsVideo: store.holdsVideo,

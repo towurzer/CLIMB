@@ -24,10 +24,12 @@ function keep(snapshot) {
     return snapshot;
 }
 
-/** What the frontend shows. */
+/** What the frontend shows. The session comes from the mirror, which has this operator's submissions first. */
 function view(collab = avs.collabState()) {
     if (!connection) return {connected: false, collab};
-    return {connected: true, user: connection.user, ...connection.snapshot, collab};
+    const {session} = connection.snapshot;
+    const mirrored = avs.mode === "remote" && session ? avs.getMirror(session.code)?.snapshot : null;
+    return {connected: true, user: connection.user, ...connection.snapshot, session: mirrored || session, collab};
 }
 
 const currentUser = () => connection?.user || null;
@@ -84,6 +86,7 @@ async function teamCall(method, suffix = "", body) {
     const res = await avs.call(method, `${teamPath(connection.name)}${suffix}`, body, teamHeaders());
     if (res.ok) {
         keep(res.data);
+        if (res.data.session) await avs.sendUnsent(res.data.session.code);
         return {status: 200, team: view()};
     }
     if (res.status === 404) {
