@@ -125,9 +125,9 @@ it yourself.
 ### Searching
 
 Type what you are looking for and hit Enter. Plain words search everything. Hover the search box and it lists the
-rest: `text:` for text on screen, `said:` for speech, `tag:`, `video:` / `-video:`, and `A >> B` for one thing after
+rest: `text:` for text on screen, `textfilter:` for the same without ranking by it, `said:` for speech, `tag:`, `video:` / `-video:`, and `A >> B` for one thing after
 another, all explained in [1.9](#19-how-searching-actually-works). Tab writes those filters for you: `text:`, Tab again
-makes it `said:`, then `tag:` and so on, and whatever you typed behind it stays. After a space Tab starts a new one, so
+makes it `textfilter:`, then `said:` and so on, and whatever you typed behind it stays. After a space Tab starts a new one, so
 filters combine. For a sequence, Shift+Enter puts in the `>>`, and Shift+Tab after it copies the stage before, one word
 per press, so you do not type the same context twice: `video game character on a balcony`, Shift+Enter, Shift+Tab three
 times, `walking through a door`, and the second stage is `video game character walking through a door`. Words you type in
@@ -1417,6 +1417,7 @@ returning nothing, because nothing cannot be submitted.
 |----------|-----------------------------------------------------------|
 | `a red car on a bridge` | everything searches                                       |
 | `text:BOULANGERIE` | the video must show that text, as a phrase (typos tolerated) |
+| `textfilter:OLYMPUS a silver instrument` | only videos that show that text, ranked by the plain words alone. One word unless quoted |
 | `said: after the earthquake` | the video must have someone say that (`spoken:` works too) |
 | `tag:bmx` / `tag:"short film"` | the video's uploader tagged it that (V3C only)  |
 | `video:00191` | only this video; for MVK, the whole recording (`video:Ambon_Apr2012` or any of its clips) |
@@ -1426,7 +1427,7 @@ returning nothing, because nothing cannot be submitted.
 
 **They combine, at video level.** `said:"hello darling" text:"and they kissed"` finds the videos where *both* hold,
 each possibly in a different scene, because the speech and the caption on screen rarely line up to the second. Every
-`text:`, `said:` and `tag:` is a requirement and you can use as many as you like, `text:BANK text:EXIT` included (the
+`text:`, `textfilter:`, `said:` and `tag:` is a requirement and you can use as many as you like, `text:BANK text:EXIT` included (the
 second one used to be dropped without a word). Plain words never exclude anything, they only decide the order within
 whatever the requirements left over. Each requirement is applied inside what the previous ones left, and the results
 header shows the funnel, `text:"they kissed" → 12 videos · said:"hello darling" → 3 videos`, so an empty page tells you

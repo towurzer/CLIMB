@@ -367,3 +367,22 @@ def test_video_restriction_is_global_across_stages():
     query = parse_temporal("a dog video:00042 >> a cat", 60_000, 600_000, 4)
     assert query.only_videos == ["00042"]
     assert [stage.free_text for stage in query.stages] == ["a dog", "a cat"]
+
+
+# --- textfilter: ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("query, phrase", [
+    ('textfilter:"OLYMPUS KeyMed" a silver instrument', "OLYMPUS KeyMed"),
+    ("textfilter:OLYMPUS a silver instrument", "OLYMPUS"),
+])
+def test_textfilter_leaves_the_description_as_free_text(query, phrase):
+    parsed = parse(query)
+    assert parsed.ocr_filters == [phrase]
+    assert parsed.ocr_phrases == []
+    assert parsed.free_text == "a silver instrument"
+    assert parsed.has_filters and parsed.has_content and not parsed.targeted
+
+
+def test_a_bare_text_phrase_stops_at_textfilter():
+    parsed = parse("text:BANK textfilter:EXIT a door")
+    assert (parsed.ocr_phrases, parsed.ocr_filters, parsed.free_text) == (["BANK"], ["EXIT"], "a door")

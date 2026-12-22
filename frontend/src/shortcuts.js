@@ -66,7 +66,7 @@ export function neighbourStage(card, key) {
     return stages[at <= 0 ? stages.length - 1 : at - 1];
 }
 
-const FILTER_PREFIX = /(^|\s)(-?video:|text:|said:|spoken:|tag:)/gi;
+const FILTER_PREFIX = /(^|\s)(-?video:|text:|textfilter:|said:|spoken:|tag:)/gi;
 
 /**
  * Tab in the search bar. Inside a filter (`said:good evening|`) it swaps that filter for the next

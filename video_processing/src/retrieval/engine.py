@@ -490,7 +490,7 @@ class SearchEngine:
 
     def _apply_filters(self, conn, stage, scope) -> tuple:
         """
-        Narrows a Scope to the videos where every text:, said: and tag: of the stage holds.
+        Narrows a Scope to the videos where every text:, textfilter:, said: and tag: of the stage holds.
 
         Each requirement is evaluated inside what the previous ones left over, so the reported
         counts read as a funnel and an empty one names the requirement that emptied it. Returns
@@ -498,6 +498,8 @@ class SearchEngine:
         """
         requirements = ([(f'text:"{p}"', retrievers.videos_with_ocr_phrase, p)
                          for p in stage.ocr_phrases]
+                        + [(f'textfilter:"{p}"', retrievers.videos_with_ocr_phrase, p)
+                           for p in stage.ocr_filters]
                         + [(f'said:"{p}"', retrievers.videos_with_speech, p)
                            for p in stage.asr_phrases]
                         + [(f'tag:"{t}"', retrievers.videos_with_tag, t) for t in stage.tags])
@@ -1149,6 +1151,7 @@ def _stage_label(stage) -> str:
     mid-sequence does not show up as part of the thing being searched for.
     """
     parts = [f'text:"{p}"' for p in stage.ocr_phrases]
+    parts += [f'textfilter:"{p}"' for p in stage.ocr_filters]
     parts += [f'said:"{p}"' for p in stage.asr_phrases]
     parts += [f'tag:"{t}"' for t in stage.tags]
     if stage.has_free_text:

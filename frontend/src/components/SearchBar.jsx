@@ -6,6 +6,7 @@ import {copyNextWord, cycleFilter, startStage} from "../shortcuts";
 const SYNTAX_HELP = [
     "plain words          search everything",
     "text:Boulangerie     on-screen text, as a phrase",
+    "textfilter:OLYMPUS   only videos showing that text, not ranked by it",
     "said:good evening    speech, as a phrase (or spoken:)",
     "tag:bmx              uploader tags (V3C)",
     'text:"Dupont" a man  quote it to add plain words after',
@@ -14,7 +15,7 @@ const SYNTAX_HELP = [
     "A >> B               A, then B within 1min, same video",
     "A >>(d120) B         ...within 120s instead",
     "",
-    "text:, said: and tag: combine: every one must hold",
+    "text:, textfilter:, said: and tag: combine: every one must hold",
     "somewhere in the same video.",
     "",
     "Tab adds a filter, Tab again swaps it for the next one.",
@@ -22,7 +23,7 @@ const SYNTAX_HELP = [
     "Shift+Tab after a >> copies the stage before it, word by word.",
 ].join("\n");
 
-const FILTERS = ["text:", "said:", "tag:", "video:", "-video:"];
+const FILTERS = ["text:", "textfilter:", "said:", "tag:", "video:", "-video:"];
 // Only V3C has uploader tags.
 const filtersFor = (collection) =>
     (collection && collection !== "V3C" ? FILTERS.filter((filter) => filter !== "tag:") : FILTERS);

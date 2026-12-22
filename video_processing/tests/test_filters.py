@@ -112,3 +112,17 @@ def test_requirements_keep_the_collection_small(engine):
     scope, _ = engine._apply_filters(None, parse("tag:wedding"),
                                      Scope(collection="MVK", small_collection=True))
     assert scope.small_collection and scope.only == ("v1", "v2")
+
+
+def test_textfilter_narrows_like_text_but_runs_no_phrase_retriever(engine):
+    parsed = parse('textfilter:"they kissed"')
+    scope, filters = engine._apply_filters(None, parsed, Scope())
+    assert scope.only == ("v1", "v2")
+    assert filters == [{"filter": 'textfilter:"they kissed"', "videos": 2}]
+
+    engine.visual_model = None
+    engine.domain_model_for = lambda collection: None
+    names = lambda query: [name for name, _ in
+                           engine._retriever_jobs(parse(query), scope, {}, 10, None, {}, {})[0]]
+    assert names('textfilter:"they kissed"') == []
+    assert names('text:"they kissed"') == ["ocr_phrase"]
