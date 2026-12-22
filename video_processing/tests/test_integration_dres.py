@@ -434,11 +434,16 @@ def test_task_text_can_be_held_back_until_dres_shows_it(connected, dres):
         assert running_task(own, dres, **task, elapsed=60)["text"] == "A house. It is red."
 
 
-def test_a_text_dres_adds_later_is_picked_up(connected, backend, dres):
-    task = {**KIST, "id": "added-later"}
-    assert running_task(backend, dres, **task, hints=HINTS[:1])["text"] == "A house."
-    time.sleep(10.5)
-    assert running_task(backend, dres, **task, hints=HINTS)["text"] == "A house. It is red."
+def test_a_running_task_survives_a_locked_hint(connected, backend, dres):
+    """
+    DRES denies a participant the hint of a task until it has ended. The task bar must still show
+    the kind, dataset and time left (those come from info and state), only the text goes missing.
+    """
+    task = running_task(backend, dres, **KIST, id="locked-hint", hintLocked=True)
+    assert task["dataset"] == "V3C"
+    assert task["kind"] == "kist"
+    assert task["time_left"] > 0
+    assert task["text"] == ""
 
 
 @pytest.mark.parametrize("name, group, task_type, dataset, kind", [

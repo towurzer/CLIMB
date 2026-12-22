@@ -225,22 +225,29 @@ exports.dresStatus = async (req, res) => {
 // has sent is shown.
 const HOLD_BACK_TEXT = process.env.CLIMB_HOLD_BACK_TASK_TEXT === "1";
 
-// A hint can carry megabytes of video, so those are read once per task. Text-only tasks are read
-// again, in case DRES adds the later texts as it shows them. Holds the promise: several tabs share
-// one request.
-const TEXT_REFRESH_MS = 10_000;
-const TEXT_KINDS = ["kist", "avs"];
-let taskCache = {key: null, details: null, at: 0};
+// DRES locks a running task's hint for participants ("...only after the task has ended"), so the
+// hint is read best-effort: without it the task still has its kind, dataset and time left, which
+// come from info and state. A hint that does arrive may carry megabytes of video, so the result is
+// cached once per task; the promise is shared so several tabs make one request.
+let taskCache = {key: null, details: null};
 
 const readFromDres = async (path) => (await axios.get(`${dresState.dres_url}/api/v2/${path}`, {
     params: {session: dresState.sessionId},
     timeout: 15_000
 })).data;
 
+const readHint = async (evaluationId, templateId) => {
+    try {
+        return await readFromDres(`evaluation/${evaluationId}/template/task/${templateId}/hint`);
+    } catch (error) {
+        return null;
+    }
+};
+
 const loadTaskDetails = async (evaluationId, templateId) => {
     const [info, hint] = await Promise.all([
         readFromDres(`evaluation/${evaluationId}/info`),
-        readFromDres(`evaluation/${evaluationId}/template/task/${templateId}/hint`)
+        readHint(evaluationId, templateId)
     ]);
     const template = (info.taskTemplates || []).find((t) => t.templateId === templateId) || {};
     return {
@@ -257,25 +264,15 @@ const logTexts = (details, state) => {
     return details;
 };
 
-const taskDetails = async (evaluationId, state) => {
+const taskDetails = (evaluationId, state) => {
     const key = `${dresState.dres_url} ${evaluationId} ${state.taskId}`;
-    const load = () => loadTaskDetails(evaluationId, state.taskTemplateId);
     if (taskCache.key !== key) {
-        const details = load().then((loaded) => logTexts(loaded, state));
-        taskCache = {key, details, at: Date.now()};
+        const details = loadTaskDetails(evaluationId, state.taskTemplateId)
+            .then((loaded) => logTexts(loaded, state));
+        taskCache = {key, details};
         details.catch(() => {
-            if (taskCache.details === details) taskCache = {key: null, details: null, at: 0};
+            if (taskCache.details === details) taskCache = {key: null, details: null};
         });
-    } else if (Date.now() - taskCache.at > TEXT_REFRESH_MS) {
-        const cache = taskCache;
-        cache.at = Date.now();
-        const last = await cache.details;
-        if (TEXT_KINDS.includes(last.kind)) {
-            cache.details = load()
-                .then((loaded) => (loaded.hints.length === last.hints.length ? loaded : logTexts(loaded, state)))
-                .catch(() => last);
-        }
-        return cache.details;
     }
     return taskCache.details;
 };

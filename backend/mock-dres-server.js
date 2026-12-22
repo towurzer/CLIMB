@@ -44,7 +44,9 @@ const DEFAULTS = {
     },
     // What evaluation/{id}/state and the task's hint answer with
     elapsed: 0,
-    hints: []
+    hints: [],
+    // DRES locks a running task's hint for participants; hintLocked makes the mock do the same.
+    hintLocked: false
 };
 
 let sessions = new Map();
@@ -128,10 +130,19 @@ app.get('/api/v2/evaluation/:evaluationId/info', forEvaluation((evaluation) => (
     taskTemplates: [{...state.task, templateId: `tpl-${state.task.id}`}]
 })));
 
-// All texts at once, whatever their offset, like DRES
-app.get('/api/v2/evaluation/:evaluationId/template/task/:templateId/hint', forEvaluation(() => ({
-    taskId: `tpl-${state.task.id}`, sequence: state.hints, loop: false
-})));
+// All texts at once, whatever their offset, like DRES. DRES, though, denies a participant the hint
+// of a task that has not ended yet; hintLocked reproduces that 403 so the task bar can be tested
+// against it.
+app.get('/api/v2/evaluation/:evaluationId/template/task/:templateId/hint', (req, res) => {
+    if (!requireSession(req, res)) return;
+    const evaluation = EVALUATIONS.find(e => e.id === req.params.evaluationId);
+    if (!evaluation) return res.status(404).json({status: false, description: 'No such evaluation'});
+    if (state.hintLocked) {
+        return res.status(403).json({status: false,
+            description: 'Access denied; participants can only access the hint of a task after the task has ended.'});
+    }
+    res.status(200).json({taskId: `tpl-${state.task.id}`, sequence: state.hints, loop: false});
+});
 
 // submission
 
@@ -208,10 +219,11 @@ app.post('/mock/verdict', (req, res) => {
 });
 
 app.post('/mock/task', (req, res) => {
-    const {hints, elapsed, ...task} = req.body || {};
+    const {hints, elapsed, hintLocked, ...task} = req.body || {};
     state.task = {...state.task, ...task};
     if (hints) state.hints = hints;
     if (elapsed !== undefined) state.elapsed = elapsed;
+    if (hintLocked !== undefined) state.hintLocked = hintLocked;
     log(`task set to ${JSON.stringify(state.task)}`);
     res.status(200).json(state.task);
 });
