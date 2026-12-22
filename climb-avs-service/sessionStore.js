@@ -4,9 +4,8 @@ const SWEEP_INTERVAL_MS = parseInt(process.env.AVS_SWEEP_INTERVAL_MS || `${60 * 
 const CONSONANTS = "BCDFGHJKLMNPQRSTVWXYZ";
 const CODE_LENGTH = 4;
 
-/**
- * code -> { code, name, createdAt, lastActivity, scenes: Map<scene_id, entry> }
- */
+
+// code -> { code, name, createdAt, lastActivity, scenes: Map<scene_id, entry> }
 const sessions = new Map();
 
 const sceneKey = (sceneId) => String(sceneId);

@@ -21,7 +21,7 @@ exports.list = (req, res) => {
 exports.join = (req, res) =>
     withSession(req, res, (session) => res.status(200).json(store.serializeSession(session)));
 
-// Doubles as the heartbeat: getSession refreshes lastActivity.
+// Doubles as the heartbeat getSession refreshes lastActivity.
 exports.get = (req, res) =>
     withSession(req, res, (session) => res.status(200).json(store.serializeSession(session)));
 

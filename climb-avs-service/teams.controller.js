@@ -1,7 +1,5 @@
 const store = require('./teamStore');
 
-// The token handed out on connect. A team that idled out, or was recreated with another password,
-// no longer accepts it: 404 either way, the member has to connect again.
 const withTeam = (req, res, fn) => {
     const team = store.authorize(req.params.name, req.get('x-team-token'));
     if (!team) return res.status(404).json({error: "Team not found or expired, connect again."});
@@ -19,7 +17,6 @@ exports.connect = (req, res) => {
     res.status(result.status).json({token: result.team.token, team: store.serializeTeam(result.team)});
 };
 
-// Doubles as the heartbeat for the team and its current session.
 exports.get = (req, res) =>
     withTeam(req, res, (team) => res.status(200).json(store.serializeTeam(team)));
 
