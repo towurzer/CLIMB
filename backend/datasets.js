@@ -3,7 +3,8 @@
  *
  * The layout is /datasets.json, shared with video_processing/src/pipeline/datasets.py and
  * resolved the same way: CLIMB_<NAME>_VIDEOS overrides an entry, and relative paths sit under
- * CLIMB_SOURCE_ROOT.
+ * CLIMB_SOURCE_ROOT. The videos of a collection can be spread over several folders, the first one
+ * that has a video wins.
  */
 
 const fs = require('fs');
@@ -24,12 +25,24 @@ const resolveDir = (value) => {
     return root ? path.join(expandHome(root), dir) : null;
 };
 
+/** The folders of one entry: a list in datasets.json, separated like PATH in the variable. */
+const videoFolders = (name, entry) => {
+    const override = process.env[`CLIMB_${name}_VIDEOS`];
+    return (override ? override.split(path.delimiter) : [entry.videos].flat()).filter(Boolean);
+};
+
 const configuredVideoDirs = () => Object.entries(REGISTRY)
-    .map(([name, entry]) => [name, resolveDir(process.env[`CLIMB_${name}_VIDEOS`] || entry.videos)]);
+    .flatMap(([name, entry]) => videoFolders(name, entry).map((folder) => [name, resolveDir(folder)]));
+
+/** A file with something in it. An empty one must not hide the same video in a later folder. */
+const isPlayable = (file) => {
+    const stat = fs.statSync(file, {throwIfNoEntry: false});
+    return Boolean(stat?.isFile() && stat.size > 0);
+};
 
 const videoDirs = () => configuredVideoDirs().map(([, dir]) => dir).filter(Boolean);
 
-/** One line per collection whose video folder cannot be read; empty when all are there. */
+/** One line per video folder that cannot be read; empty when all are there. */
 const unreachableVideoDirs = () => configuredVideoDirs()
     .filter(([, dir]) => !dir || !fs.existsSync(dir))
     .map(([name, dir]) => dir
@@ -46,7 +59,7 @@ const sourceVideoPath = (videoId) => {
     for (const dir of videoDirs()) {
         for (const ext of VIDEO_EXTENSIONS) {
             const candidate = path.join(dir, videoId + ext);
-            if (fs.existsSync(candidate)) {
+            if (isPlayable(candidate)) {
                 found.set(videoId, candidate);
                 return candidate;
             }

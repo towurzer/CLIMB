@@ -766,6 +766,13 @@ it reads all 28,452 V3C scene files in under a second, where the unpacked folder
 info files it is the other way round, see 1.4.1. If you have one of these somewhere else entirely, `CLIMB_V3C_VIDEOS`, `CLIMB_MVK_SCENES`,
 `CLIMB_LHE_INFO` and friends override a single entry (absolute, or relative to `CLIMB_SOURCE_ROOT`).
 
+The videos of one collection may also be spread over several folders. Separate them with `:` (`;` on Windows), or make
+`videos` a list in `datasets.json`. The first folder that has a video wins, and empty files are skipped:
+
+```bash
+CLIMB_V3C_VIDEOS=/run/media/you/SSD/v3c1h265:/run/media/you/SSD/v3c2h265:/run/media/you/SSD/v3c3h265:VBS/videos/v3c
+```
+
 `MVKmeta` contains two scene archives, `scenesMVK12.tgz` and `mvk12scenes.tgz`. They are the same 3,190 files byte for
 byte, so it does not matter which one you have.
 

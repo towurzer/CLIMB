@@ -332,8 +332,12 @@ def check_sources(report, collection=None):
         if not videos and dataset.scenes is None:
             level = FAIL if collection else WARN
             report.add(level, dataset.name, f"not on this machine, looked for videos in "
-                                            f"{dataset.videos} -- skipped")
+                                            f"{', '.join(map(str, dataset.videos))} -- skipped")
             continue
+        for folder in dataset.videos:
+            if videos and not folder.is_dir():
+                report.add(WARN, dataset.name, f"video folder {folder} does not exist (drive not "
+                                               f"mounted?)")
         if dataset.scenes is None:
             report.add(FAIL, dataset.name, f"{len(videos):,} videos but no scene files, looked in "
                                            f"{', '.join(dataset.scene_candidates)}")

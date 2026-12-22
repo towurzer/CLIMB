@@ -7,11 +7,14 @@ else's server.
 """
 
 import io
+import json
+import os
+import subprocess
 import tarfile
 
 import pytest
 
-from config import Config
+from config import Config, PROJECT_ROOT
 from pipeline import datasets
 from pipeline.decode import build_command
 from pipeline.shot_boundaries import parse_shot_boundaries
@@ -26,10 +29,10 @@ def source_root(tmp_path, monkeypatch):
     (root / "VBS/videos/v3c").mkdir(parents=True)
     (root / "VBS/videos/mvk").mkdir(parents=True)
     for name in ("00001.mp4", "00002.mp4"):
-        (root / "VBS/videos/v3c" / name).write_bytes(b"")
+        (root / "VBS/videos/v3c" / name).write_bytes(b"video")
     for name in ("Ambon_Apr2012_0001.mp4", "Ambon_Apr2012_0002.mp4", "getfps.sh",
                  "._Ambon_Apr2012_0001.mp4"):
-        (root / "VBS/videos/mvk" / name).write_bytes(b"")
+        (root / "VBS/videos/mvk" / name).write_bytes(b"video")
 
     scenes = root / "V3Cmeta/scenesV3C/scenes"
     scenes.mkdir(parents=True)
@@ -106,14 +109,43 @@ def test_overrides_absolute_and_relative(source_root, tmp_path, monkeypatch):
     elsewhere.mkdir()
     monkeypatch.setenv("CLIMB_V3C_VIDEOS", str(elsewhere))
     monkeypatch.setenv("CLIMB_MVK_VIDEOS", "VBS/videos/v3c")
-    assert datasets.load("V3C").videos == elsewhere
-    assert datasets.load("MVK").videos == source_root / "VBS/videos/v3c"
+    assert datasets.load("V3C").videos == (elsewhere,)
+    assert datasets.load("MVK").videos == (source_root / "VBS/videos/v3c",)
+
+
+def test_videos_can_be_spread_over_several_folders(source_root, tmp_path, monkeypatch):
+    first, second = tmp_path / "with space" / "v3c1", tmp_path / "v3c2"
+    for folder in (first, second):
+        folder.mkdir(parents=True)
+    (first / "00001.mp4").write_bytes(b"h265")
+    (first / "00002.mp4").write_bytes(b"")  # empty: the copy in a later folder counts
+    (second / "07476.mp4").write_bytes(b"h265")
+    monkeypatch.setenv("CLIMB_V3C_VIDEOS", os.pathsep.join(
+        [str(first), str(tmp_path / "not mounted"), str(second), "VBS/videos/v3c"]))
+
+    expected = {"00001": first / "00001.mp4", "07476": second / "07476.mp4",
+                "00002": source_root / "VBS/videos/v3c/00002.mp4"}
+    v3c = datasets.load("V3C")
+    assert v3c.has_videos and v3c.video_files() == expected
+    assert {video: v3c.video_path(video) for video in expected} == expected
+    assert v3c.video_path("99999") is None
+
+    # The backend finds the same files
+    script = ("const d = require('./datasets');"
+              "console.log(JSON.stringify([process.argv.slice(1).map(d.sourceVideoPath),"
+              " d.unreachableVideoDirs().filter((line) => line.startsWith('V3C'))]))")
+    run = subprocess.run(["node", "-e", script, *expected, "99999"], cwd=PROJECT_ROOT / "backend",
+                         env={**os.environ, "CLIMB_SOURCE_ROOT": str(source_root)},
+                         capture_output=True, text=True, check=True)
+    found, unreachable = json.loads(run.stdout)
+    assert found == [*map(str, expected.values()), None]
+    assert len(unreachable) == 1 and "not mounted" in unreachable[0]
 
 
 def test_no_source_root_means_nothing_resolves(source_root, monkeypatch):
     monkeypatch.setattr(Config, "SOURCE_ROOT", "")
     v3c = datasets.load("V3C")
-    assert v3c.videos is None and v3c.scenes is None and not v3c.has_videos
+    assert v3c.videos == () and v3c.scenes is None and not v3c.has_videos
 
 
 def test_a_fetched_copy_wins_over_the_collection(source_root, tmp_path):

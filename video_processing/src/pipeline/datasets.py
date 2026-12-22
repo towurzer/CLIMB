@@ -28,6 +28,9 @@ for byte, so either one works.
 
 Any path can be overridden per collection with CLIMB_<NAME>_VIDEOS / _SCENES / _INFO. An absolute
 value is used as-is, a relative one is taken relative to CLIMB_SOURCE_ROOT.
+
+The videos of a collection can be spread over several folders: a list in datasets.json, separated
+like PATH in CLIMB_<NAME>_VIDEOS. All of them count, and the first one that has a video wins.
 """
 
 import json
@@ -48,11 +51,12 @@ INFO_SUFFIXES = (".json",)
 def is_video_file(path) -> bool:
     """
     A video, by extension. Hidden files are not: the HDD has macOS `._00044.mp4` resource forks
-    next to some videos, 4 KB each, with an id of ''.
+    next to some videos, 4 KB each, with an id of ''. Empty files are not either, so one of them
+    does not hide the same video in another folder.
     """
     path = Path(path)
-    return (path.is_file() and not path.name.startswith(".")
-            and path.suffix.lower() in Config.VIDEO_EXTENSIONS)
+    return (path.suffix.lower() in Config.VIDEO_EXTENSIONS and not path.name.startswith(".")
+            and path.is_file() and path.stat().st_size > 0)
 
 
 def decode_text(raw: bytes) -> str:
@@ -137,7 +141,7 @@ class MetaSource:
 @dataclass(frozen=True)
 class Dataset:
     name: str                       # what videos.collection holds, and what the UI filters on
-    videos: Path | None             # None when it is not configured at all
+    videos: tuple                   # its folders, () when none is configured
     scenes: MetaSource | None       # None when no candidate exists on this machine
     info: MetaSource | None
     scene_candidates: tuple         # what was looked for, so an error can say where
@@ -145,19 +149,21 @@ class Dataset:
 
     @property
     def has_videos(self) -> bool:
-        return self.videos is not None and self.videos.is_dir()
+        return any(folder.is_dir() for folder in self.videos)
 
     def video_files(self) -> dict:
-        """video_id -> path for every video file in the collection's directory."""
-        if not self.has_videos:
-            return {}
-        return {entry_id(p.name): p for p in self.videos.iterdir() if is_video_file(p)}
+        """video_id -> path for every video file in the collection's folders."""
+        files = {}
+        for folder in self.videos:
+            if folder.is_dir():
+                for path in folder.iterdir():
+                    if entry_id(path.name) not in files and is_video_file(path):
+                        files[entry_id(path.name)] = path
+        return files
 
     def video_path(self, video_id: str) -> Path | None:
-        if not self.has_videos:
-            return None
-        return next((p for p in (self.videos / f"{video_id}{ext}" for ext in Config.VIDEO_EXTENSIONS)
-                     if p.exists()), None)
+        return next((path for folder in self.videos for ext in Config.VIDEO_EXTENSIONS
+                     if is_video_file(path := folder / f"{video_id}{ext}")), None)
 
 
 def _load_registry() -> dict:
@@ -177,7 +183,7 @@ def _resolve(value) -> Path | None:
 def _candidates(name, key, entry) -> tuple:
     override = os.getenv(f"CLIMB_{name}_{key.upper()}")
     if override:
-        return (override,)
+        return tuple(filter(None, override.split(os.pathsep))) if key == "videos" else (override,)
     value = entry.get(key) or ()
     return (value,) if isinstance(value, str) else tuple(value)
 
@@ -202,7 +208,7 @@ def load(name: str) -> Dataset:
     info = _candidates(key, "info", entry)
     return Dataset(
         name=key,
-        videos=_resolve(videos[0]) if videos else None,
+        videos=tuple(folder for folder in map(_resolve, videos) if folder is not None),
         scenes=_first_existing(scenes, SCENE_SUFFIXES),
         info=_first_existing(info, INFO_SUFFIXES),
         scene_candidates=tuple(str(_resolve(c) or c) for c in scenes),
