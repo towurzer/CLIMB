@@ -56,6 +56,15 @@ export const startingSources = (collection, task, sources) => {
     return next.length ? next : keys.filter((key) => startsTicked(key, collection, task));
 };
 
+// Unticked when the text of a DRES task is filled in: it describes what is seen, and OCR and ASR would
+// look for its words on screen and in the speech.
+const OFF_FOR_TASK_TEXT = ["ocr", "asr"];
+
+export const sourcesForTaskText = (sources) => {
+    const next = sources.filter((key) => !OFF_FOR_TASK_TEXT.includes(key));
+    return next.length ? next : sources;
+};
+
 // The collections a search can be limited to. `key` is what videos.collection holds (see
 // /datasets.json); "" means all of them. At VBS the task says which one it is from.
 export const COLLECTIONS = [

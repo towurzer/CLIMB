@@ -4,6 +4,7 @@ const dresController = require('../controller/dres.controller');
 
 router.post('/connect', dresController.connectDres);
 router.get('/status', dresController.dresStatus);
+router.get('/task', dresController.currentTask);
 router.post('/submit/kis', dresController.submitToDres);
 router.post('/submit/vqa', dresController.submitVqaToDres);
 router.post('/submit/vqa/text', dresController.submitVqaTextOnlyToDres);

@@ -399,3 +399,59 @@ def test_the_sweeper_really_deletes_an_idle_session():
         time.sleep(3.5)
         status, body = get_json(f"{base}/climb/avs/session/{session['code']}", timeout=5)
         assert status == 404, f"session survived the idle window: {body}"
+
+
+# --- the running task ---------------------------------------------------------------------------
+
+HINTS = [
+    {"contentType": "TEXT", "content": "A house.", "offset": 0},
+    {"contentType": "TEXT", "content": "A house. It is red.", "offset": 60},
+    {"contentType": "VIDEO", "content": "AAAA", "offset": 0},
+]
+
+
+def running_task(backend, dres, **task):
+    post_json(f"{dres}/mock/task", {"status": "RUNNING", "elapsed": 0, "hints": HINTS, **task})
+    status, body = get_json(f"{backend}/climb/dres/task")
+    assert status == 200, body
+    return body["task"]
+
+
+KIST = {"name": "vbs27-v3c-kist01", "taskType": "VBS27_KIST_TYPE"}
+
+
+def test_every_text_dres_sent_is_shown(connected, backend, dres):
+    assert running_task(backend, dres, **KIST, id="all-texts")["text"] == "A house. It is red."
+
+
+def test_task_text_can_be_held_back_until_dres_shows_it(connected, dres):
+    with spawn_backend(free_port(), CLIMB_HOLD_BACK_TASK_TEXT="1") as own:
+        post_json(f"{own}/climb/dres/connect", {
+            "username": USERNAME, "password": PASSWORD, "dres_url": dres, "dres_name": "IVADL26",
+        })
+        task = {**KIST, "id": "held-back"}
+        assert running_task(own, dres, **task, elapsed=59)["text"] == "A house."
+        assert running_task(own, dres, **task, elapsed=60)["text"] == "A house. It is red."
+
+
+def test_a_text_dres_adds_later_is_picked_up(connected, backend, dres):
+    task = {**KIST, "id": "added-later"}
+    assert running_task(backend, dres, **task, hints=HINTS[:1])["text"] == "A house."
+    time.sleep(10.5)
+    assert running_task(backend, dres, **task, hints=HINTS)["text"] == "A house. It is red."
+
+
+@pytest.mark.parametrize("name, group, task_type, dataset, kind", [
+    ("__vbs27-lhe-kist-TEST01", "VBS27_\u200b\u200bKIST_\u200bGRP", "VBS27_KIST_TYPE", "LHE", "kist"),
+    ("vbs27-avs01", "VBS27_\u200bMVK_GRP", "VBS27_AVS_TYPE", "MVK", "avs"),
+    ("test", "VBS27_KISV_V3C_GRP", "VBS27_KISV_TYPE", "V3C", "kisv"),
+    ("vbs27-qa01", "VBS27_QA_GRP", "VBS27_QA_TYPE", None, "qa"),
+])
+def test_dataset_and_type_come_from_the_names(connected, backend, dres, name, group, task_type,
+                                              dataset, kind):
+    task = running_task(backend, dres, id=f"names-{name}", name=name, taskGroup=group, taskType=task_type)
+    assert (task["dataset"], task["kind"]) == (dataset, kind)
+
+
+def test_no_task_between_tasks(connected, backend, dres):
+    assert running_task(backend, dres, status="ENDED") is None

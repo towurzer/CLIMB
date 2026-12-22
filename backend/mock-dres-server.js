@@ -41,7 +41,10 @@ const DEFAULTS = {
         collectionId: 'c-ivadl-01',
         collectionName: 'IVADL',
         mediaCollectionName: 'IVADL'
-    }
+    },
+    // What evaluation/{id}/state and the task's hint answer with
+    elapsed: 0,
+    hints: []
 };
 
 let sessions = new Map();
@@ -102,6 +105,33 @@ const currentTask = (req, res) => {
 
 app.get('/api/v2/client/evaluation/currentTask/:evaluationId', currentTask);
 app.get('/api/v2/client/evaluation/currentTask', currentTask);
+
+const forEvaluation = (answer) => (req, res) => {
+    if (!requireSession(req, res)) return;
+    const evaluation = EVALUATIONS.find(e => e.id === req.params.evaluationId);
+    if (!evaluation) return res.status(404).json({status: false, description: 'No such evaluation'});
+    res.status(200).json(answer(evaluation));
+};
+
+app.get('/api/v2/evaluation/:evaluationId/state', forEvaluation((evaluation) => ({
+    evaluationId: evaluation.id,
+    evaluationStatus: 'ACTIVE',
+    taskId: state.task.id,
+    taskStatus: state.task.status,
+    taskTemplateId: `tpl-${state.task.id}`,
+    timeLeft: state.task.duration - state.elapsed,
+    timeElapsed: state.elapsed
+})));
+
+app.get('/api/v2/evaluation/:evaluationId/info', forEvaluation((evaluation) => ({
+    ...evaluation,
+    taskTemplates: [{...state.task, templateId: `tpl-${state.task.id}`}]
+})));
+
+// All texts at once, whatever their offset, like DRES
+app.get('/api/v2/evaluation/:evaluationId/template/task/:templateId/hint', forEvaluation(() => ({
+    taskId: `tpl-${state.task.id}`, sequence: state.hints, loop: false
+})));
 
 // submission
 
@@ -178,7 +208,10 @@ app.post('/mock/verdict', (req, res) => {
 });
 
 app.post('/mock/task', (req, res) => {
-    state.task = {...state.task, ...(req.body || {})};
+    const {hints, elapsed, ...task} = req.body || {};
+    state.task = {...state.task, ...task};
+    if (hints) state.hints = hints;
+    if (elapsed !== undefined) state.elapsed = elapsed;
     log(`task set to ${JSON.stringify(state.task)}`);
     res.status(200).json(state.task);
 });

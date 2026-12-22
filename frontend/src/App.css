@@ -1883,6 +1883,39 @@ The timecode is what tells them apart. */
 
 /* AVS (Ad-hoc Video Search) */
 
+/* The task running on DRES, under the header */
+.dres-task-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 16px;
+    background: #161616;
+    border-bottom: 1px solid #2a2a2a;
+    font-size: 12px;
+    color: #aaa;
+}
+
+.dres-task-bar > * {
+    flex-shrink: 0;
+}
+
+.dres-task-bar strong {
+    color: #5b8def;
+}
+
+.dres-task-bar .dres-task-text {
+    flex: 1 1 0;
+    min-width: 0;
+    max-height: 5.6em;
+    overflow-y: auto;
+    line-height: 1.4;
+    color: #ddd;
+}
+
+.dres-task-warning {
+    color: #e8a33d;
+}
+
 /* Collaborative session bar under the header */
 .avs-session-bar {
     display: flex;

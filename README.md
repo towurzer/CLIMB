@@ -113,6 +113,15 @@ to DRES" while disconnected, a green dot and "DRES · &lt;evaluation name&gt;" o
 reopen the popup and reconnect. Reloading the page keeps you logged in, the backend is the one holding the login.
 Restarting the backend does not.
 
+While you are logged in, a bar under the header shows the task running on DRES: its type, its dataset and the
+longest text DRES has sent. `CLIMB_HOLD_BACK_TASK_TEXT=1` in `.env` keeps back the parts DRES has not shown yet. With "Auto-fill: on" (the default) a new task clears the last task's results, picks the dataset and KIS / AVS,
+and puts the text into the search bar. Filling in a text also unticks OCR and ASR, they would only look for the
+description's words on screen and in the speech. Tick them again if you need them. You still press Enter yourself. When DRES sends a longer text, the bar
+is updated too, unless you have typed something else by then. Questions are only shown, since a question makes a poor
+search, and "Use as query" copies whatever is there into the search bar. DRES never says which dataset a task is from,
+CLIMB reads it out of the task's or evaluation's name. If neither names one, it searches all datasets and tells you to pick
+it yourself.
+
 ### Searching
 
 Type what you are looking for and hit Enter. Plain words search everything. Hover the search box and it lists the
@@ -198,6 +207,7 @@ And since nobody wins a competition by aiming a mouse, all of it works from the 
 | Ctrl+Home / Ctrl+End | From / To of the submission time, set to where the preview is right now |
 | L | "Loop segment" on and off |
 | Tab / Space Space / Ctrl+K | Into the search box. Tab and Space twice also work from Browse, except inside the fullscreen keyframes, where they leave you alone |
+| Tab Tab, from outside the search box | Searches for the text of the running DRES task: fills it in and picks the dataset, KIS / AVS and sources like "Use as query", then searches. It replaces what was typed. Without a task the second Tab is the next filter |
 | Tab, in the search box | The next filter |
 | Shift+Enter, in the search box | Adds the `>>` for the next stage. Enter alone searches |
 | Shift+Tab, in the search box | After a `>>`: the next word of the stage before it. In the first stage: the previous filter |
@@ -1652,7 +1662,7 @@ the rule the whole thing exists to catch. It also warns if an answer set ever ca
 DRES grades only the first one and silently ignores the rest.
 
 Test hooks live under `/mock/*`: `POST /mock/verdict` sets what the next submission comes back as, `POST /mock/task`
-sets the current task, `GET /mock/submissions` shows everything received (with a recorded `shape` per submission, so
+sets the current task (with `hints` and `elapsed`, the seconds it has been running, for the task bar), `GET /mock/submissions` shows everything received (with a recorded `shape` per submission, so
 the "N separate POSTs, one answer each" rule that AVS depends on is actually assertable), and `POST /mock/reset`
 clears it all again.
 

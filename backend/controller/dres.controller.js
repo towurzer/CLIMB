@@ -2,6 +2,7 @@ const axios = require('axios')
 const avsClient = require('../avsSessionClient');
 const avsView = require('../avsView');
 const teamClient = require('../teamClient');
+const dresTask = require('../dresTask');
 
 let dresState = {
     connected: false,
@@ -218,6 +219,92 @@ exports.dresStatus = async (req, res) => {
         evaluation_name: dresState.evaluationName,
         dres_url: dresState.dres_url
     });
+};
+
+// CLIMB_HOLD_BACK_TASK_TEXT=1 keeps back the texts whose time has not come. Without it every text DRES
+// has sent is shown.
+const HOLD_BACK_TEXT = process.env.CLIMB_HOLD_BACK_TASK_TEXT === "1";
+
+// A hint can carry megabytes of video, so those are read once per task. Text-only tasks are read
+// again, in case DRES adds the later texts as it shows them. Holds the promise: several tabs share
+// one request.
+const TEXT_REFRESH_MS = 10_000;
+const TEXT_KINDS = ["kist", "avs"];
+let taskCache = {key: null, details: null, at: 0};
+
+const readFromDres = async (path) => (await axios.get(`${dresState.dres_url}/api/v2/${path}`, {
+    params: {session: dresState.sessionId},
+    timeout: 15_000
+})).data;
+
+const loadTaskDetails = async (evaluationId, templateId) => {
+    const [info, hint] = await Promise.all([
+        readFromDres(`evaluation/${evaluationId}/info`),
+        readFromDres(`evaluation/${evaluationId}/template/task/${templateId}/hint`)
+    ]);
+    const template = (info.taskTemplates || []).find((t) => t.templateId === templateId) || {};
+    return {
+        name: template.name || "",
+        dataset: dresTask.datasetOf(template.name, template.taskGroup, info.name),
+        kind: dresTask.kindOf(template.taskType, template.taskGroup, template.name),
+        hints: dresTask.textHintsOf(hint)
+    };
+};
+
+const logTexts = (details, state) => {
+    const offsets = details.hints.map((hint) => `${hint.offset}s`).join(", ") || "none";
+    console.log(`DRES task ${details.name}: texts for ${offsets} received ${state.timeElapsed}s into the task`);
+    return details;
+};
+
+const taskDetails = async (evaluationId, state) => {
+    const key = `${dresState.dres_url} ${evaluationId} ${state.taskId}`;
+    const load = () => loadTaskDetails(evaluationId, state.taskTemplateId);
+    if (taskCache.key !== key) {
+        const details = load().then((loaded) => logTexts(loaded, state));
+        taskCache = {key, details, at: Date.now()};
+        details.catch(() => {
+            if (taskCache.details === details) taskCache = {key: null, details: null, at: 0};
+        });
+    } else if (Date.now() - taskCache.at > TEXT_REFRESH_MS) {
+        const cache = taskCache;
+        cache.at = Date.now();
+        const last = await cache.details;
+        if (TEXT_KINDS.includes(last.kind)) {
+            cache.details = load()
+                .then((loaded) => (loaded.hints.length === last.hints.length ? loaded : logTexts(loaded, state)))
+                .catch(() => last);
+        }
+        return cache.details;
+    }
+    return taskCache.details;
+};
+
+// The running task and its latest text. `task` is null between tasks.
+exports.currentTask = async (req, res) => {
+    const {connected, evaluationId} = dresState;
+    if (!connected || !evaluationId) return res.status(200).json({connected: false, task: null});
+
+    try {
+        const state = await readFromDres(`evaluation/${evaluationId}/state`);
+        if (state.taskStatus !== "RUNNING" || !state.taskId) {
+            return res.status(200).json({connected: true, task: null});
+        }
+        const {hints, ...details} = await taskDetails(evaluationId, state);
+        return res.status(200).json({
+            connected: true,
+            task: {
+                id: `${evaluationId}/${state.taskId}`,
+                ...details,
+                text: dresTask.latestText(hints, HOLD_BACK_TEXT ? state.timeElapsed : Infinity),
+                time_left: state.timeLeft
+            }
+        });
+    } catch (error) {
+        const status = error.response?.status;
+        console.warn("Could not read the running task from DRES:", status || error.message);
+        return res.status(502).json({error: summarizeDresStatus(status)});
+    }
 };
 
 // Kis answer submitted (shot), also records it for avs sessions.

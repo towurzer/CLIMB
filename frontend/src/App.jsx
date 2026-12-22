@@ -1,5 +1,5 @@
 import {useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef} from "react";
-import {ALL_SOURCE_KEYS, COLLECTIONS, sourceKeysFor, sourcesFor, startingSources} from "./sources";
+import {ALL_SOURCE_KEYS, COLLECTIONS, sourceKeysFor, sourcesFor, sourcesForTaskText, startingSources} from "./sources";
 import {digitOf, DOUBLE_PRESS_MS, keepsTheKeys, letterOf, MODIFIER_KEYS, neighbourCard, neighbourStage} from "./shortcuts";
 import SearchBar from "./components/SearchBar";
 import ResultsGrid from "./components/ResultsGrid";
@@ -13,6 +13,8 @@ import SubmitResult from "./components/SubmitResult";
 import KeyframeTime from "./components/KeyframeTime";
 import AvsSessionBar from "./components/AvsSessionBar";
 import DresLoginModal from "./components/DresLoginModal";
+import DresTaskBar from "./components/DresTaskBar";
+import {useDresTask} from "./useDresTask";
 import TeamLoginModal from "./components/TeamLoginModal";
 import TeamInbox from "./components/TeamInbox";
 import HintToast from "./components/HintToast";
@@ -26,6 +28,7 @@ import {formatTimecode, parseTimecode, snapMsToFrame, keyframeMs} from "./timeco
 import "./App.css";
 
 const AVS_VIEW_MODE_KEY = "climb-avs-view-mode";
+const TASK_AUTO_FILL_KEY = "climb-task-auto-fill";
 
 // Tells the search worker whose background search a new one replaces, so two tabs do not stop each other.
 const WIDEN_CLIENT = Math.random().toString(36).slice(2);
@@ -151,6 +154,7 @@ function App() {
     const shotView = useRef(null);
     const pendingEsc = useRef(null);
     const lastSpace = useRef(0);
+    const lastTab = useRef(0); // the Tab that went into the search bar
     // Where the results were scrolled to. Their panel also holds Browse, whose content resets it.
     const resultsScroll = useRef(0);
     // The card the selection last sat on, per grid. A and D can walk the selection off the grid,
@@ -563,6 +567,77 @@ function App() {
             .catch((err) => console.error("DRES status failed:", err));
     }, []);
 
+    const {task: dresTask, error: dresTaskError} = useDresTask(API_URL, dresConnected);
+    const [taskAutoFill, setTaskAutoFill] = useState(
+        () => localStorage.getItem(TASK_AUTO_FILL_KEY) !== "off");
+    const seenTask = useRef(null); // id of the last task, kept between tasks
+    const filledText = useRef(""); // what the task last put into the search bar
+
+    // Dataset, KIS / AVS and the search bar as the task says. Searches nothing by itself.
+    const applyTask = useCallback((task, text, unnamedDataset) => {
+        const nextCollection = task.dataset ?? unnamedDataset;
+        const nextMode = task.kind ? (task.kind === "avs" ? "avs" : "kis") : avsFilterRef.current.mode;
+        const changed = nextCollection !== collectionRef.current || nextMode !== avsFilterRef.current.mode;
+        // Without a text to fill in, the ticks go back to what the dataset and type start with
+        const base = changed || !text
+            ? startingSources(nextCollection, nextMode, sourcesRef.current)
+            : sourcesRef.current;
+        const nextSources = text ? sourcesForTaskText(base) : base;
+        setCollection(nextCollection);
+        setTaskMode(nextMode);
+        setSources(nextSources);
+        collectionRef.current = nextCollection;
+        avsFilterRef.current = {...avsFilterRef.current, mode: nextMode};
+        sourcesRef.current = nextSources;
+        filledText.current = text;
+        setSearchInput(text);
+    }, []);
+
+    // The last task's results and selection. A submission would count for the new task.
+    const clearResults = useCallback(() => {
+        startResultSet();
+        setResults([]);
+        setQuery("");
+        setSearchHasMore(false);
+        setSearchTemporal(null);
+        setSearchFilters(null);
+        setSimilarSource(null);
+        setExcludedVideos([]);
+        excludedRef.current = [];
+        setSelectedResult(null);
+        setConfirmSubmit(false);
+        setSubmitStatus(null);
+        setLoading(false);
+    }, [startResultSet]);
+
+    useEffect(() => {
+        if (!dresTask) return;
+        const previous = seenTask.current;
+        seenTask.current = dresTask.id;
+        if (!taskAutoFill) return;
+        // A question is not a search, so it is only shown
+        const text = dresTask.kind === "qa" ? "" : dresTask.text;
+
+        if (previous !== dresTask.id) {
+            // Logged in or reloaded during a task: work already on screen stays
+            if (previous === null && (searchInput.trim() || query.trim())) return;
+            if (previous !== null) clearResults();
+            // Without a named dataset search them all, the last task's could be the wrong one
+            applyTask(dresTask, text, "");
+        } else if (text && text !== filledText.current && searchInput === filledText.current) {
+            // More text was shown, and nobody has typed since the last one
+            filledText.current = text;
+            setSearchInput(text);
+        }
+        // Only a change of the task may fill anything in, not typing
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dresTask?.id, dresTask?.text, taskAutoFill]);
+
+    const toggleTaskAutoFill = () => {
+        localStorage.setItem(TASK_AUTO_FILL_KEY, taskAutoFill ? "off" : "on");
+        setTaskAutoFill(!taskAutoFill);
+    };
+
     // Fold a session snapshot from the backend into local hide/mark state
     const applyAvsSession = useCallback((data) => {
         setAvsExpiredCode(null);
@@ -945,6 +1020,17 @@ function App() {
         setTimeout(() => setSnackbar((s) => ({...s, visible: false})), 7000);
     }, [sendSegment, dismissIncoming]);
 
+    // Tab Tab from outside the search bar: the second one lands in it. True if it searched for
+    // the text of the running task, false leaves the Tab to the filters.
+    const handleSecondTab = () => {
+        const isDouble = Date.now() - lastTab.current < DOUBLE_PRESS_MS;
+        lastTab.current = 0;
+        if (!isDouble || !dresTask?.text) return false;
+        applyTask(dresTask, dresTask.text, collection);
+        handleSearch(dresTask.text);
+        return true;
+    };
+
     const handleSearchFocused = useCallback(() => setSearchFocusRequested(false), []);
 
     // Only once the feedback of the submission itself is gone, so after selecting something else.
@@ -1049,6 +1135,7 @@ function App() {
                 if (shotView.current) return;
                 switchMode("search");
                 setSearchFocusRequested(true);
+                lastTab.current = Date.now();
                 return;
             }
 
@@ -1355,6 +1442,18 @@ function App() {
                 status={dresStatus}
                 evaluation={dresEvaluation}
             />
+            {dresConnected && (
+                <DresTaskBar
+                    task={dresTask}
+                    error={dresTaskError}
+                    autoFill={taskAutoFill}
+                    onToggleAutoFill={toggleTaskAutoFill}
+                    onUse={(task) => {
+                        applyTask(task, task.text, collection);
+                        switchMode("search");
+                    }}
+                />
+            )}
             {/* AVS collaborative session controls, only in AVS mode */}
             {isAvs && (
                 <AvsSessionBar
@@ -1375,6 +1474,7 @@ function App() {
                     onInputChange={setSearchInput}
                     focusRequested={searchFocusRequested}
                     onFocused={handleSearchFocused}
+                    onSecondTab={handleSecondTab}
                     onSearch={handleSearch}
                     loading={loading}
                     history={searchHistory}

@@ -27,7 +27,7 @@ const FILTERS = ["text:", "said:", "tag:", "video:", "-video:"];
 const filtersFor = (collection) =>
     (collection && collection !== "V3C" ? FILTERS.filter((filter) => filter !== "tag:") : FILTERS);
 
-function SearchBar({input, onInputChange, focusRequested, onFocused, onSearch, loading, history,
+function SearchBar({input, onInputChange, focusRequested, onFocused, onSecondTab, onSearch, loading, history,
                        sources, onToggleSource, collection, onChangeCollection}) {
     const [showHistory, setShowHistory] = useState(false);
     const inputRef = useRef(null);
@@ -123,6 +123,13 @@ function SearchBar({input, onInputChange, focusRequested, onFocused, onSearch, l
                         }
                         if (e.key === "Tab") {
                             e.preventDefault();
+                            // Held down is one press
+                            if (!e.shiftKey && !e.repeat && onSecondTab()) {
+                                // It searched, so the keys go back to the results, as after Enter
+                                setShowHistory(false);
+                                inputRef.current?.blur();
+                                return;
+                            }
                             const copy = e.shiftKey ? copyNextWord(input, caret, copiedWords.current) : null;
                             if (copy) copiedWords.current = copy.copied;
                             edit(copy ?? cycleFilter(input, caret, filtersFor(collection), e.shiftKey ? -1 : 1));
