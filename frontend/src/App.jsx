@@ -21,7 +21,7 @@ import HintToast from "./components/HintToast";
 import SendHint from "./components/SendHint";
 import {useTeam} from "./useTeam";
 import BackendStatusDot from "./components/BackendStatusDot";
-import {describeDresResult, describeDresError} from "./dresSubmission";
+import {describeDresResult, describeDresError, sameKeyframe} from "./dresSubmission";
 import {avsHolds, avsViewOf, EMPTY_AVS_VIEW, isHidden, marksFor, NO_MARKS, withMySubmission} from "./avsView";
 import {sceneKey} from "./sceneKey";
 import {formatTimecode, parseTimecode, snapMsToFrame, keyframeMs} from "./timecode";
@@ -142,6 +142,12 @@ function App() {
     useEffect(() => {
         excludedRef.current = excludedVideos;
     }, [excludedVideos]);
+
+    // The selection when a DRES answer arrives, which may no longer be the one submitted from
+    const selectedRef = useRef(selectedResult);
+    useEffect(() => {
+        selectedRef.current = selectedResult;
+    }, [selectedResult]);
 
     // How many of the loaded results are on screen. The backend leaves the hidden ones out when it
     // counts, so this is where the next page starts.
@@ -874,6 +880,9 @@ function App() {
         setSubmitMessage({headline: "Submitting to DRES..."});
         setConfirmSubmit(false);
         const {state, message} = await sendSegment(result, startTimeMs, endTimeMs);
+        // Another keyframe selected in the meantime: the answer is in the submission log, and the
+        // keyframe it belongs to says "Already submitted" when it is selected again.
+        if (!sameKeyframe(selectedRef.current, result)) return;
         setSubmitStatus(state);
         setSubmitMessage(message);
     }, [sendSegment]);

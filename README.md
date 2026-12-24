@@ -223,6 +223,9 @@ Every submission shows a result box above the submit button: the verdict on the 
 "Info:" the rest of what DRES said (status code, a plain language summary, its own text). Green means a correct verdict,
 red a wrong or rejected one, and amber (202, Accepted - awaiting verdict) means DRES took the submission but hasn't
 judged it yet. Come back to that keyframe later and the box is replaced by "Already submitted this shot!".
+Already clicked on to the next keyframe while DRES is still thinking? Fine, the answer goes to the submission log and
+leaves the keyframe you are on alone. It used to land there and claim that one was submitted, which at a slow DRES is
+a good way to skip the right answer.
 
 ### Browsing
 
@@ -246,6 +249,9 @@ Every submission shows a result box above the submit button: the verdict on the 
 "Info:" the rest of what DRES said (status code, a plain language summary, its own text). Green means a correct verdict,
 red a wrong or rejected one, and amber (202, Accepted - awaiting verdict) means DRES took the submission but hasn't
 judged it yet. Come back to that keyframe later and the box is replaced by "Already submitted this shot!".
+Already clicked on to the next keyframe while DRES is still thinking? Fine, the answer goes to the submission log and
+leaves the keyframe you are on alone. It used to land there and claim that one was submitted, which at a slow DRES is
+a good way to skip the right answer.
 
 Working together starts with **Join Team** in the top bar, next to "Login to DRES". Pick your team from the list (each
 one says how long it has left, a team nobody used for a week is gone) or type a new name, give the password and your

@@ -28,6 +28,11 @@ export function describeDresResult(data) {
     };
 }
 
+// Whether two selections are the same keyframe. DRES answers after the selection may have moved on,
+// and the answer belongs only to the keyframe it was submitted from.
+export const sameKeyframe = (a, b) =>
+    Boolean(a && b) && a.video_id === b.video_id && a.keyframe_id === b.keyframe_id;
+
 export function describeDresError(data, fallbackMessage) {
     const code = data?.dres_status;
     const summary = data?.status_summary || "";

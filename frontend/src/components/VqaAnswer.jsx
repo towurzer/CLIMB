@@ -1,5 +1,5 @@
 import {useState, useEffect, useRef} from "react";
-import {describeDresResult, describeDresError} from "../dresSubmission";
+import {describeDresResult, describeDresError, sameKeyframe} from "../dresSubmission";
 import {MODIFIER_KEYS} from "../shortcuts";
 import SubmitResult from "./SubmitResult";
 
@@ -30,6 +30,8 @@ function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}
     const [vqaStatus, setVqaStatus] = useState(null);
     const [vqaMessage, setVqaMessage] = useState(null);
     const confirmButton = useRef(null);
+    // The selection when DRES answers, which may no longer be the one submitted from
+    const selectedRef = useRef(selectedResult);
 
     // The submit button that opened this is gone, and the keyboard would be left with nothing.
     useEffect(() => {
@@ -52,6 +54,7 @@ function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}
     };
 
     useEffect(() => {
+        selectedRef.current = selectedResult;
         setAnswer("");
         setConfirmMode(null);
         setVqaStatus(null);
@@ -75,6 +78,13 @@ function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}
         setVqaStatus("submitting");
         setConfirmMode(null);
         setVqaMessage(null);
+        const submittedFrom = selectedResult;
+        // Another keyframe selected in the meantime: the answer goes to the submission log only
+        const show = (state, message) => {
+            if (!sameKeyframe(selectedRef.current, submittedFrom)) return;
+            setVqaStatus(state);
+            setVqaMessage(message);
+        };
 
         const body = mode === "text"
             ? {text_answer: submitText}
@@ -97,8 +107,7 @@ function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}
                 ? describeDresResult(data)
                 : describeDresError(data, "DRES VQA Submission failed");
 
-            setVqaStatus(state);
-            setVqaMessage(message);
+            show(state, message);
             if (onSubmitted) onSubmitted(submitText, state, mode);
         } catch (err) {
             console.error("VQA submit failed:", err);
@@ -106,8 +115,7 @@ function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}
                 null,
                 `DRES VQA Submission failed: ${err.message || "Please check DRES connection."}`
             );
-            setVqaStatus(state);
-            setVqaMessage(message);
+            show(state, message);
             if (onSubmitted) onSubmitted(submitText, state, mode);
         }
     };
