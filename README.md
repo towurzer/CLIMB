@@ -1691,10 +1691,10 @@ for everyone:
 
 ```bash
 cd climb-avs-service
-podman build -t climb_avs .
-podman run --name climb_avs -d \
+podman build -t climb_teamservice .
+podman run --name climb_teamservice -d \
     -e AVS_SESSION_TOKEN="$(openssl rand -hex 24)" \
-    -p 20359:8080 climb_avs
+    -p 20359:8080 climb_teamservice
 ```
 
 The service always listens on 8080 inside the container; the host side is yours to pick, and only clients care which
