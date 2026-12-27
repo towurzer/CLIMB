@@ -118,9 +118,10 @@ class Config:
     FETCH_BATCH: int = int(os.getenv("CLIMB_FETCH_BATCH") or 50)
 
     # --- Retrieval (see retrieval/) ---
-    # How deep each retriever goes before fusion. Deeper costs little and lets a signal that ranks
-    # a scene poorly still contribute.
-    RETRIEVER_DEPTH: int = int(os.getenv("CLIMB_RETRIEVER_DEPTH") or 200)
+    # How many keyframes each retriever hands to the fusion. 500 against 200, over the 500 results the
+    # UI holds: relevant shots found for the TRECVID topics 6.5% -> 7.9% (V3C1) and 8.5% -> 10.2%
+    # (V3C2), KIS target among them 77.3% -> 78.5%, page 1 the same (EXPERIMENTS.md, 2026-12-27).
+    RETRIEVER_DEPTH: int = int(os.getenv("CLIMB_RETRIEVER_DEPTH") or 500)
     ASR_SEGMENT_LIMIT: int = 500
     # A search restricted to at most this many videos (video:, or what text:/said:/tag: leave over)
     # ranks by exact distance over just their embeddings instead of the ANN index. ~150 keyframes
@@ -149,6 +150,8 @@ class Config:
     # RRF weights, set on the 83 public VBS textual KIS tasks of 2019-2026 in the full V3C, each asked
     # with the text of hint 1, 1-2 and 1-3 (EXPERIMENTS.md, 2026-12-25). A frame of the target is on
     # page 1 for 70% of the queries with these, for 34% with OCR 4.0 / 2.0 and the rest at 1.0.
+    # Searched again over 25,200 settings on the centred indexes (2026-12-27): none is better on
+    # tasks it was not chosen on.
     RRF_WEIGHT_VISUAL: float = float(os.getenv("CLIMB_W_VISUAL") or 1.0)
     # OCR's weight when the query has a mid-sentence capitalised word, which is then all it looks for.
     # Above 1.0 OCR-only hits push the target down even when the word is a name on screen.

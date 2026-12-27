@@ -681,7 +681,8 @@ Everything below is explained in the sections that follow. This is just the orde
    the whole collection about 4 days. Its `--shards` can change while it runs, two processes landing on the same video
    only waste the second one's GPU time (1.7).
 7. **Hand back** the media directory and a dump of the database:
-   `podman exec climb pg_dump -U postgres -Fc <POSTGRES_DB_NAME> > climb.dump`.
+   `podman exec climb pg_dump -U postgres -Fc --compress=zstd:3 <POSTGRES_DB_NAME> > climb.dump`. The `zstd` matters:
+   with the default compression all of V3C takes hours (2 MB/s against 26 on our laptop), and restoring works the same.
 
 ---
 You want to know more about the embedding Pipeline? I'm glad you asked:
@@ -1138,7 +1139,7 @@ half of this pipeline on the way in. The weights load strictly, and the text vec
 **Measured for LHE** on GynSurg's labelled frames (the same group's gynaecological laparoscopy, 1,248 instrument and
 725 anatomy frames scaled to the 270 lines of the VBS copies, two phrasings per class, a frame relevant when its mask
 holds the class). Average precision ranks every frame; the first 48 are what the search would show, which fuses each
-model's 200 best (`CLIMB_RETRIEVER_DEPTH`):
+model's 200 best (`CLIMB_RETRIEVER_DEPTH`, which was 200 back then and is 500 today):
 
 | | SigLIP2 | PeskaVLP alone | both, `CLIMB_W_DOMAIN` 0.5 | both, 1.0 | both, 2.0 |
 |---|---|---|---|---|---|
@@ -1369,7 +1370,7 @@ is subtracted first, from the stored vectors and from your query, and the bits g
 | captions, single words             | 0.44       | **0.93**           |
 | transcripts, VBS task texts        | 0.53       | **0.97**           |
 
-Same size, same speed. Keyframes keep the plain bits, for them it makes things worse (0.90 -> 0.84): your words and the
+The index is as big as before. Keyframes keep the plain bits, for them it makes things worse (0.90 -> 0.84): your words and the
 pictures do not share an average. The average is baked into the index and stored in `ann_centre`, `index build` writes
 both together. Do not edit that table by hand: a query that subtracts anything else no longer fits the index, and
 Postgres will quietly read all 5.3 million captions instead.

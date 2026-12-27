@@ -44,7 +44,7 @@ def test_video_restricts_every_result_to_that_video(worker, corpus, db):
 
 
 def test_video_alone_lists_the_scenes_in_order(worker, corpus, db):
-    """The longest video, asked for all of its scenes: more than the retriever depth (200)."""
+    """The longest video, asked for all of its scenes: more than the retriever depth (500)."""
     video_id, scenes = _one(db, "SELECT video_id, count(*) FROM scenes GROUP BY video_id "
                                 "ORDER BY 2 DESC LIMIT 1")
     body = _search(worker, f"video:{video_id}", top_k=scenes)

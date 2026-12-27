@@ -87,28 +87,31 @@ def test_worker_returns_one_row_per_keyframe(worker, corpus):
         assert result["keyframe_id"] in {k["keyframe_id"] for k in result["keyframes"]}
 
 
-def test_worker_does_not_pin_the_top_of_the_ranking_to_the_first_keyframe(worker, corpus):
+def test_worker_does_not_pin_the_top_of_the_ranking_to_the_first_keyframe(worker, corpus, db):
     """
-    Captions only exist for kf_index 0 (CAPTION_SCOPE defaults to `shot`). Fusing on keyframes
-    without expanding a caption hit across its scene hands kf 0 a second retriever's worth of
-    score that no sibling frame can earn.
+    With CAPTION_SCOPE `shot` only kf_index 0 has a caption. Fusing on keyframes without expanding a
+    caption hit across its scene hands kf 0 a second retriever's worth of score that no sibling frame
+    can earn: the top 15 were 15/15 kf_index 0 on the skier query before that was fixed.
 
-    Deliberately a small top_k. The bias is a matter of degree and it bites hardest at the very
-    top: measured on the skier query, before the fix the top 15 were 15/15 kf_index 0 while the
-    top 40 were only 82% -- so a 40-result sample sees "plenty of variety" and misses it entirely.
-    The top of page one is also the only part an operator reads under competition time.
-
-    kf 0 is ~40% of all keyframes in the corpus (14,345 scenes over 35,558 keyframes), so a
-    two-thirds ceiling still leaves generous headroom over chance.
+    A small top_k, because the bias is strongest at the very top, and the mean of several queries: a
+    single one is above two thirds in about 1% of cases without any bias (654 queries, mean 0.41,
+    all of V3C, where kf 0 is 39% of the keyframes).
     """
-    results = _search(worker, "a skier jumping off a ramp", top_k=15)["results"]
-    assert results
+    with db.cursor() as cur:
+        cur.execute("SELECT avg((kf_index = 0)::int) FROM keyframes TABLESAMPLE SYSTEM (5)")
+        usual = float(cur.fetchone()[0] or 0.39)
+    db.rollback()
 
-    first_frames = [r for r in results if r["kf_index"] == 0]
-    share = len(first_frames) / len(results)
-    assert share <= 0.67, (
-        f"kf_index 0 is {share:.0%} of the top {len(results)} "
-        f"({len(first_frames)}/{len(results)}) -- captions are pinning the ranking to it"
+    shares = {}
+    for prompt in ("a skier jumping off a ramp", "a man with a white beard", "a red car on a road",
+                   "people dancing on a stage", "a dog on the beach", "a bridge at night"):
+        results = _search(worker, prompt, top_k=15)["results"]
+        assert results
+        shares[prompt] = sum(r["kf_index"] == 0 for r in results) / len(results)
+    mean = sum(shares.values()) / len(shares)
+    assert mean <= usual + 0.25, (
+        f"kf_index 0 is {mean:.0%} of the top 15 and {usual:.0%} of all keyframes "
+        f"-- captions are pinning the ranking to it: {shares}"
     )
 
 
