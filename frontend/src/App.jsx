@@ -1,11 +1,15 @@
 import {useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef} from "react";
-import {ALL_SOURCE_KEYS, COLLECTIONS, sourceKeysFor, sourcesFor, sourcesForTaskText, startingSources} from "./sources";
+import {ALL_SOURCE_KEYS, canSearchByVideo, COLLECTIONS, sourceKeysFor, SIGNAL_LABELS, sourcesFor, sourcesForTaskText, startingSources} from "./sources";
 import {digitOf, DOUBLE_PRESS_MS, keepsTheKeys, letterOf, MODIFIER_KEYS, neighbourCard, neighbourStage} from "./shortcuts";
 import SearchBar from "./components/SearchBar";
 import ResultsGrid from "./components/ResultsGrid";
 import VideoPlayer from "./components/VideoPlayer";
 import ShotBrowser from "./components/ShotBrowser";
+import BestMoments from "./components/BestMoments";
+import UnreadNote from "./components/UnreadNote";
+import TwinNote from "./components/TwinNote";
 import {clipLabel, landingInClip, neighbourClips, neighbourKeyframe, useRecording} from "./useRecording";
+import {nextMoment, useMoments} from "./useMoments";
 import VideoBrowser from "./components/VideoBrowser";
 import VqaAnswer from "./components/VqaAnswer";
 import SubmissionLog from "./components/SubmissionLog";
@@ -83,6 +87,10 @@ function App() {
     const [sources, setSources] = useState(() => startingSources("", "kis", ALL_SOURCE_KEYS));
     // Each text:/said:/tag:/video: requirement and how many videos met it; null without any.
     const [searchFilters, setSearchFilters] = useState(null);
+    const [searchUnread, setSearchUnread] = useState(null); // what a model left out of a long text
+    const [byVideo, setByVideo] = useState(true); // one card per video, where canSearchByVideo
+    const [resultsByVideo, setResultsByVideo] = useState(null); // {signals} when the results are
+    const [momentsSearch, setMomentsSearch] = useState(null); // the text search on screen, for useMoments
     // The depth a sequence's background search is working on; null when none is running.
     const [widening, setWidening] = useState(null);
     const [searchLoadingMore, setSearchLoadingMore] = useState(false);
@@ -171,6 +179,13 @@ function App() {
     // The current run of A and D: the selection it started from, and the keyframe it is on now.
     const keyframeWalk = useRef(null);
 
+    // The best moment that was selected last, A and D can walk the selection off it.
+    const lastMoment = useRef(null);
+    const byVideoRef = useRef(byVideo);
+    useEffect(() => {
+        byVideoRef.current = byVideo;
+    }, [byVideo]);
+
     // Which result set is on screen. A response for an older one is dropped, however late it lands.
     const searchGeneration = useRef(0);
     const widenAbort = useRef(null);
@@ -178,6 +193,14 @@ function App() {
     // The selected video's recording: every clip of an MVK dive, for the filmstrip and clip buttons
     const recording = useRecording(selectedResult?.video_id, API_URL);
     const {previous: previousClip, next: nextClip} = neighbourClips(recording.clips, selectedResult?.video_id);
+    const moments = useMoments(
+        recording.clips.some((clip) => clip.video_id === selectedResult?.video_id)
+            ? recording.recordingId : selectedResult?.video_id,
+        momentsSearch, API_URL);
+    useEffect(() => {
+        const id = selectedResult?.keyframe_id;
+        if (moments.results.some((moment) => moment.keyframe_id === id)) lastMoment.current = id;
+    }, [moments.results, selectedResult?.keyframe_id]);
 
     // The submitted time is the keyframe, not the scene, so both fields start out on the keyframe
     const selectedKeyframeMs = keyframeMs(selectedResult);
@@ -273,7 +296,10 @@ function App() {
             const excluded = excludedRef.current;
             const excludeParam = excluded.length ? `&exclude=${excluded.join(",")}` : "";
             const collectionParam = collectionRef.current ? `&collection=${collectionRef.current}` : "";
-            const params = `q=${encodeURIComponent(searchQuery)}${avsParam}${sourcesParam}${excludeParam}${collectionParam}`;
+            const textParams = `q=${encodeURIComponent(searchQuery)}${sourcesParam}${collectionParam}`;
+            const byVideoParam = byVideoRef.current && canSearchByVideo(collectionRef.current, mode)
+                ? "&by_video=1" : "";
+            const params = `${textParams}${avsParam}${excludeParam}${byVideoParam}`;
             // By offset, not page: a short last page can grow, and the next page would skip that.
             const position = append ? `&offset=${shownCountRef.current}` : "";
             const res = await fetch(
@@ -292,6 +318,9 @@ function App() {
             // Null unless the query used `A >> B`; describes how it was understood.
             setSearchTemporal(data.temporal || null);
             setSearchFilters(data.filters || null);
+            setSearchUnread(data.unread || null);
+            setResultsByVideo(data.by_video || null);
+            setMomentsSearch(textParams);
             if (!append && data.widen?.next_depth != null) {
                 widenSearch(params, data.widen.next_depth, generation);
             }
@@ -320,6 +349,9 @@ function App() {
             setSearchHasMore(Boolean(data.has_more));
             setSearchTemporal(null); // find-similar replaces the result set, sequence or not
             setSearchFilters(null);
+            setSearchUnread(null);
+            setResultsByVideo(null);
+            setMomentsSearch(null);
             return pageResults;
         } catch (err) {
             console.error("Similar search failed:", err);
@@ -418,6 +450,14 @@ function App() {
 
         if (mode === "search") rerunResults();
     }, [taskMode, mode, rerunResults]);
+
+    // A different result set for a text search. Find similar stays a list of keyframes.
+    const handleToggleByVideo = useCallback(() => {
+        const next = !byVideoRef.current;
+        setByVideo(next);
+        byVideoRef.current = next;
+        if (mode === "search" && !similarSource) rerunResults();
+    }, [mode, similarSource, rerunResults]);
 
     // Hidden scenes never left the backend, so showing them takes a new search
     const handleToggleAvsViewMode = useCallback(() => {
@@ -607,6 +647,9 @@ function App() {
         setSearchHasMore(false);
         setSearchTemporal(null);
         setSearchFilters(null);
+        setSearchUnread(null);
+        setResultsByVideo(null);
+        setMomentsSearch(null);
         setSimilarSource(null);
         setExcludedVideos([]);
         excludedRef.current = [];
@@ -910,6 +953,17 @@ function App() {
         setSubmitMessage(null);
     }, []);
 
+    // One of the selected video's best moments, a complete result like the cards
+    const handleMomentSelect = useCallback((moment) => {
+        handleSelect(moment);
+        shotView.current?.showKeyframe(moment.video_id, moment.keyframe_id);
+    }, [handleSelect]);
+
+    const handleStripSelect = useCallback((shot, keyframe) => {
+        handleShotSelect(shot, keyframe);
+        shotView.current?.showKeyframe(shot.video_id, keyframe.keyframe_id);
+    }, [handleShotSelect]);
+
     const handleLoadMoreSearch = useCallback(async () => {
         if (!searchHasMore || loading || searchLoadingMore) return;
         setSearchLoadingMore(true);
@@ -1004,6 +1058,24 @@ function App() {
         if (found) handleShotSelect(found.scene, found.keyframe);
         handleBrowseAllShots(hint.video_id, found ? hint.keyframe_id : null, selectedBefore);
     }, [selectedResult, handleShotSelect, handleBrowseAllShots]);
+
+    // The selected keyframe in another copy of the same video
+    const openTwin = useCallback(async (videoId) => {
+        try {
+            const res = await fetch(`${API_URL}/climb/videos/${encodeURIComponent(videoId)}/scenes`);
+            const {scenes} = await res.json();
+            for (const scene of scenes || []) {
+                const keyframe = (scene.keyframes || []).find(
+                    (k) => scene.video_id === videoId && k.frame_number === selectedResult?.frame_number);
+                if (keyframe) {
+                    handleShotSelect(scene, keyframe);
+                    return;
+                }
+            }
+        } catch (err) {
+            console.error("Opening the other copy failed:", err);
+        }
+    }, [selectedResult, handleShotSelect]);
 
     // Submits a teammate's keyframe straight from the popup. Nothing on screen moves, and the answer
     // is only in the submission log. One that did not go through says why and keeps its popup.
@@ -1229,6 +1301,13 @@ function App() {
                 return;
             }
 
+            if (e.shiftKey && (letter === "a" || letter === "d")) {
+                const moment = !e.repeat && nextMoment(
+                    moments.results, selectedResult?.keyframe_id, lastMoment.current, letter === "a");
+                if (moment) handleMomentSelect(moment);
+                return;
+            }
+
             if (letter === "a" || letter === "d") {
                 const landing = selectedResult
                     && neighbourKeyframe(recording.scenes, selectedResult.keyframe_id, letter === "d");
@@ -1251,6 +1330,11 @@ function App() {
                 if (selectedResult && !shotView.current) {
                     handleBrowseAllShots(selectedResult.video_id, selectedResult.keyframe_id, selectedResult);
                 }
+                return;
+            }
+
+            if (letter === "b") {
+                if (mode === "search" && !loading && canSearchByVideo(collection, taskMode)) handleToggleByVideo();
                 return;
             }
 
@@ -1491,6 +1575,8 @@ function App() {
                     onToggleSource={handleToggleSource}
                     collection={collection}
                     onChangeCollection={handleChangeCollection}
+                    byVideo={byVideo}
+                    onToggleByVideo={canSearchByVideo(collection, taskMode) ? handleToggleByVideo : null}
                 />
 
             )}
@@ -1515,11 +1601,16 @@ function App() {
                                 )}
                                 {/* A sequence that found nothing still shows its header - that is
                                     exactly when the per-stage counts are worth reading */}
+                                {!loading && <UnreadNote unread={searchUnread}/>}
                                 {!loading && (results.length > 0 || temporalNote || filtersNote) && (
                                     <div className="results-info">
-                                        {visibleResultCount}{searchHasMore || widening != null ? "+" : ""} results for "{query}"
+                                        <span className="results-summary">
+                                        {visibleResultCount}{searchHasMore || widening != null ? "+" : ""} results for "<span className="results-query" title={query}>{query}</span>"
                                         {collection && (
                                             <span className="results-temporal-note"> · {collection} only</span>
+                                        )}
+                                        {resultsByVideo && (
+                                            <span className="results-temporal-note"> · one card per video, by {resultsByVideo.signals.map((signal) => SIGNAL_LABELS[signal] || signal).join(" + ")}</span>
                                         )}
                                         {filtersNote && (
                                             <span className="results-temporal-note"> · {filtersNote}</span>
@@ -1530,7 +1621,8 @@ function App() {
                                         {hiddenResultCount > 0 && (
                                             <span className="results-hidden-note"> · {hiddenResultCount} submitted hidden</span>
                                         )}
-                                        <span className="shortcuts-hint">Arrows move{searchTemporal ? " · Shift+arrows stage" : ""} · A D keyframe · F all keyframes · C similar · Ctrl+0 dataset · Ctrl+1-{sourcesFor(collection).length} signals · Ctrl+Enter submit · Backspace exclude · T team · V answer · Space hold or play · L loop · Ctrl+Home End set time · Esc deselect · Tab search</span>
+                                        </span>
+                                        <span className="shortcuts-hint">Arrows move{searchTemporal ? " · Shift+arrows stage" : ""} · A D keyframe · Shift+A D best moment{canSearchByVideo(collection, taskMode) ? " · B by video" : ""} · F all keyframes · C similar · Ctrl+0 dataset · Ctrl+1-{sourcesFor(collection).length} signals · Ctrl+Enter submit · Backspace exclude · T team · V answer · Space hold or play · L loop · Ctrl+Home End set time · Esc deselect · Tab search</span>
                                     </div>
                                 )}
                                 <ResultsGrid
@@ -1540,6 +1632,7 @@ function App() {
                                     onOpenKeyframes={handleOpenKeyframes}
                                     onExcludeVideo={handleExcludeVideo}
                                     marks={avsMarks}
+                                    byVideo={Boolean(resultsByVideo)}
                                 />
                                 <div ref={setSearchSentinel} className="search-sentinel"/>
                                 {searchLoadingMore && <div className="loading">Loading more results...</div>}
@@ -1573,6 +1666,10 @@ function App() {
                                 <span>Scene: {formatTimecode(selectedResult.start_time_ms)} – {formatTimecode(selectedResult.end_time_ms)}</span>
                                 <span>Keyframe: {autoTimecode || "unknown"}</span>
                             </div>
+                            <TwinNote
+                                twins={recording.clips.find((clip) => clip.video_id === selectedResult.video_id)?.twins}
+                                onOpen={openTwin}
+                            />
                             {/* Once submitted in an AVS session, replace the player with a
                                 blurred still + green check */}
                             {selectedSubmitted ? (
@@ -1653,12 +1750,18 @@ function App() {
                                     />
                                 )}
                             </div>
+                            <BestMoments
+                                moments={moments}
+                                currentKeyframeId={selectedResult.keyframe_id}
+                                onSelect={handleMomentSelect}
+                                marks={avsMarks}
+                            />
                             {/*  film tape under the video, every keyframe of the video */}
                             <ShotBrowser
                                 videoId={selectedResult.video_id}
                                 recording={recording}
                                 currentKeyframeId={selectedResult.keyframe_id}
-                                onSelectShot={handleShotSelect}
+                                onSelectShot={handleStripSelect}
                                 onBrowseAll={(videoId) => handleBrowseAllShots(videoId, selectedResult.keyframe_id, selectedResult)}
                                 marks={avsMarks}
                             />

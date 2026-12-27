@@ -57,6 +57,8 @@ const toResult = (hit) => ({
     keyframe_url: media.keyframeUrl(hit.video_id, hit.shot_index, hit.kf_index),
     video_url: media.videoUrl(hit.video_id),
     keyframes: (hit.keyframes || []).map((kf) => toKeyframe(hit.video_id, hit.shot_index, kf)),
+    // The other ids of the same video, in a result set with one result per video
+    ...(hit.twins?.length ? {twins: hit.twins} : {}),
     ...(hit.temporal_partners ? {
         temporal_partners: hit.temporal_partners.map(toResult),
         temporal_gaps_ms: hit.temporal_gaps_ms
@@ -74,12 +76,13 @@ module.exports = {
      * Returns the whole payload rather than a bare array because `temporal` describes the result
      * set, not any one row, and it has to survive the controller's cache along with it.
      */
-    searchByText: async (queryText, exclude = [], depth = 500, sources = [], collection = null) => {
+    searchByText: async (queryText, exclude = [], depth = 500, sources = [], collection = null, byVideo = false) => {
         const res = await axios.post(`${SEARCH_ENGINE_URL}/api/search`, {
             prompt: queryText,
             exclude,
             top_k: depth,
             collection,
+            by_video: byVideo,
             // Empty means "every source"; the worker treats null and [] the same way.
             ...(sources.length ? {sources} : {})
         });
@@ -88,8 +91,23 @@ module.exports = {
             temporal: res.data.temporal || null,
             filters: res.data.filters || null,
             // Set for a sequence only: the first depth of its background search.
-            widen: res.data.widen_next_depth ? {next_depth: res.data.widen_next_depth} : null
+            widen: res.data.widen_next_depth ? {next_depth: res.data.widen_next_depth} : null,
+            // The part of the text a model did not read, [{signal, stage, text}]
+            unread: res.data.unread || null,
+            // {signals} when the results are one per video
+            by_video: res.data.by_video || null
         };
+    },
+
+    /** The best moments of one video for the text of a search, best first. */
+    momentsOfVideo: async (queryText, videoId, sources = [], collection = null) => {
+        const res = await axios.post(`${SEARCH_ENGINE_URL}/api/moments`, {
+            prompt: queryText,
+            video_id: videoId,
+            collection,
+            ...(sources.length ? {sources} : {})
+        });
+        return (res.data.results || []).map(toResult);
     },
 
     /**
@@ -267,15 +285,40 @@ module.exports = {
             ORDER BY p.video_id, p.shot_index, k.ts_ms;
         `;
 
+        // The same video under another id: equally long, and at least half of its keyframes have the
+        // very same vector at the same frame there. LHE has five files twice, and DRES may accept
+        // only one of the two ids.
+        const twinsSql = `
+            SELECT a.video_id, array_agg(b.video_id ORDER BY b.video_id) AS twins
+            FROM videos a
+                     JOIN videos b ON b.collection = a.collection AND b.duration_ms = a.duration_ms
+                AND b.fps = a.fps AND b.video_id <> a.video_id
+                     CROSS JOIN LATERAL (
+                SELECT count(*) AS keyframes, count(*) FILTER (WHERE x.embedding = y.embedding) AS same
+                FROM keyframes here
+                         JOIN keyframe_embedding x ON x.keyframe_id = here.keyframe_id
+                         LEFT JOIN keyframes there
+                                   ON there.video_id = b.video_id AND there.frame_number = here.frame_number
+                         LEFT JOIN keyframe_embedding y
+                                   ON y.keyframe_id = there.keyframe_id AND y.model_id = x.model_id
+                WHERE here.video_id = a.video_id) pair
+            WHERE a.video_id = ANY ($1)
+              AND pair.same * 2 >= pair.keyframes
+              AND pair.same > 0
+            GROUP BY a.video_id;`;
+
         const clipRows = (await pool.query(clipsSql, [videoId])).rows;
         const clipIds = clipRows.map((clip) => clip.video_id);
-        const [scenesRes, countRes] = await Promise.all([
+        const [twinsRes, scenesRes, countRes] = await Promise.all([
+            pool.query(twinsSql, [clipIds]),
             pool.query(scenesSql, usePagination ? [clipIds, perPage, offset] : [clipIds]),
             pool.query(`SELECT COUNT(*)::int AS total FROM scenes WHERE video_id = ANY ($1);`, [clipIds])
         ]);
 
+        const twins = new Map(twinsRes.rows.map((row) => [row.video_id, row.twins]));
         const clips = clipRows.map((clip) => ({
             video_id: clip.video_id,
+            twins: twins.get(clip.video_id) || [],
             fps: clip.fps ?? 25.0,
             duration_sec: Math.round((clip.duration_ms || 0) / 1000),
             recording_offset_ms: clip.offset_ms,

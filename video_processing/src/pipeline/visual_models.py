@@ -4,7 +4,8 @@ pipeline/peskavlp.py.
 
 Each loads two ways, for the two sides of retrieval. The image side is for the embed stage and is
 shaped like a Hugging Face image processor and vision tower, so embed.embed_images treats both
-alike. The text side is for the search engine: a function from query strings to unit vectors.
+alike. The text side is for the search engine: a function from query strings to unit vectors, which
+also knows how much of a string the model reads.
 """
 
 from types import SimpleNamespace
@@ -87,37 +88,65 @@ def load_image_side(name: str, dev: str):
     return processor, model.vision_model.to(dev).eval()
 
 
-def load_text_side(name: str, dev: str):
-    """A function from query strings to an (n, dims) float32 array of unit vectors."""
+def chars_read(tokenizer, text: str, max_tokens: int, **padding) -> int:
+    """
+    How many characters of `text` a text tower reads before its token limit cuts the rest off, never
+    ending inside a word. `padding` has to be what the encoding call uses: a fast tokenizer keeps the
+    last call's settings, and another request may be encoding at the same moment.
+    """
+    offsets = tokenizer([text], truncation=True, max_length=max_tokens,
+                        return_offsets_mapping=True, **padding)["offset_mapping"][0]
+    read = max((end for _, end in offsets), default=0)
+    if not text[read:].strip():
+        return len(text)
+    while 0 < read and not text[read - 1].isspace() and not text[read].isspace():
+        read -= 1
+    return read
+
+
+class TextSide:
+    """Called with query strings it returns an (n, dims) float32 array of unit vectors."""
+
+    def __init__(self, run, tokenizer, max_tokens: int):
+        self.run, self.tokenizer, self.max_tokens = run, tokenizer, max_tokens
+
+    def __call__(self, texts):
+        vectors = self.run(texts).float()
+        return (vectors / vectors.norm(p=2, dim=-1, keepdim=True)).cpu().numpy()
+
+    def chars_read(self, text: str) -> int:
+        return chars_read(self.tokenizer, text, self.max_tokens, padding="max_length")
+
+
+def load_text_side(name: str, dev: str) -> TextSide:
+    """The query side of a visual model."""
     import torch
 
     kind, dtype = family(name), device.pick_dtype(dev)
     if kind == "peskavlp":
-        run = peskavlp.TextEncoder(dev, dtype)
-    else:
-        from transformers import AutoModel, AutoProcessor
+        encoder = peskavlp.TextEncoder(dev, dtype)
+        return TextSide(encoder, encoder.tokenizer, peskavlp.TEXT_MAX_TOKENS)
 
-        processor = AutoProcessor.from_pretrained(name)
-        full = AutoModel.from_pretrained(name, dtype=dtype)
-        tower = full.text_model.to(dev).eval()
-        # The projection head lives outside text_model on SigLIP, so keep whichever exists.
-        head = getattr(full, "text_projection", None)
-        head = head.to(dev) if head is not None else None
-        del full
+    from transformers import AutoModel, AutoProcessor
 
-        def run(texts):
-            inputs = processor(text=list(texts), return_tensors="pt", padding="max_length",
-                               truncation=True).to(dev)
-            # The processor hands the vision tower's keys over too; the text tower rejects them.
-            inputs = {k: v for k, v in inputs.items() if k in ("input_ids", "attention_mask")}
-            with torch.no_grad():
-                output = tower(**inputs)
-                # transformers 5.x returns an output object here, not a tensor.
-                vectors = output.pooler_output if hasattr(output, "pooler_output") else output[1]
-                return head(vectors) if head is not None else vectors
+    processor = AutoProcessor.from_pretrained(name)
+    full = AutoModel.from_pretrained(name, dtype=dtype)
+    tower = full.text_model.to(dev).eval()
+    # The projection head lives outside text_model on SigLIP, so keep whichever exists.
+    head = getattr(full, "text_projection", None)
+    head = head.to(dev) if head is not None else None
+    max_tokens = full.config.text_config.max_position_embeddings
+    del full
 
-    def encode(texts):
-        vectors = run(texts).float()
-        return (vectors / vectors.norm(p=2, dim=-1, keepdim=True)).cpu().numpy()
+    def run(texts):
+        inputs = processor(text=list(texts), return_tensors="pt", padding="max_length",
+                           truncation=True, max_length=max_tokens).to(dev)
+        # The processor hands the vision tower's keys over too; the text tower rejects them.
+        inputs = {k: v for k, v in inputs.items() if k in ("input_ids", "attention_mask")}
+        with torch.no_grad():
+            output = tower(**inputs)
+            # transformers 5.x returns an output object here, not a tensor.
+            vectors = output.pooler_output if hasattr(output, "pooler_output") else output[1]
+            return head(vectors) if head is not None else vectors
 
-    return encode
+    return TextSide(run, processor.tokenizer, max_tokens)

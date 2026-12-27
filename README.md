@@ -138,9 +138,22 @@ back from Browse, so fixing a query does not mean retyping it.
 Under the box sit the dataset dropdown and the sources. At VBS the task tells you which collection it is from, so pick
 it, and the other two cannot put look-alikes on your page. The tickboxes decide what gets searched at all: Visual (the
 picture), Caption, OCR, ASR, Info (the uploader's title, tags and description), and for LHE a second picture model,
-PeskaVLP. Untick OCR when the subtitles keep winning over the picture. Picking a dataset sets two of them for you: Info
+PeskaVLP. Untick OCR when the subtitles keep winning over the picture. Picking a dataset sets some of them for you: Info
 is only on for V3C, the only collection with uploader info, and ASR is off for MVK, because nobody talks underwater
-(Whisper hears things anyway). Switching to AVS unticks OCR and Info as well, see "Turning a signal off".
+(Whisper hears things anyway), and for LHE, which has no sound at all. Switching to AVS unticks OCR and Info as well and
+ticks PeskaVLP, see "Turning a signal off".
+
+**Write the important part first.** The picture model reads about 45 words and then simply stops, no error, nothing. A
+yellow line above the results now tells you when that happened and from which word on ("Too long for Visual. It did not
+read the last 65 words, from ..."). Captions read about four times as much. So: what you would see first, and no "the clip
+starts with". What does not fit can be a search of its own.
+
+**LHE is searched by video.** 75 videos that all look like the same operation: the first page of keyframes hardly ever
+had the right one on it. With LHE picked you therefore get one card per video, the likeliest video first, showing its
+best moment. Go through the videos with the arrows and through the moments of each with Shift+D (see the sidebar).
+Same number of pictures looked at, about twice the chance: after 150 pictures the target was on screen for 25% of the
+tasks instead of 12%. "One card per video" next to the sources, or B, switches it off and gives you the list of
+keyframes. AVS wants many keyframes and always gets the list.
 
 <img src="readme_images/search.png" alt="search.png" width="500"/>
 
@@ -172,6 +185,9 @@ query stops the digging, and how it works is in [1.9](#19-how-searching-actually
 If you click on a card it opens up a sidebar, from top to bottom:
 
 - what you clicked: video, scene, score, where the scene starts and ends, and the keyframe's time
+- "Same video as LHE39", if it is one of those. LHE has five files twice under two names (02 = 19, 11 = 35, 12 = 13,
+  25 = 39, 33 = 40, byte for byte) and DRES may want only one of the two. The button takes you to the same frame in
+  the other one, so a "wrong" that should have been right costs you one more click
 - a small part of the video you clicked on. "Loop segment" keeps it on repeat. On an MVK clip, `◀ 0001` and `0002 ▶`
   step to the clips before and after it in the same dive
 - the time that gets submitted, From and To, filled in from the keyframe. Type over it if you know better
@@ -179,6 +195,11 @@ If you click on a card it opens up a sidebar, from top to bottom:
 - "Submit to DRES", which asks "Yes, submit!" before anything goes out
 - "Exclude video from search", the same as ✕ on the card. "Find similar" forgets your query and looks for keyframes that
   look like this one
+- "Best moments in this video": the keyframes of this video (for MVK, of the dive) that fit your search best, best
+  first, 4 of them, and for the hour-long videos of LHE 24. The search found the right video but shows the wrong
+  second? It is probably here: in V3C one of the four was the target for 85% of the queries. In LHE treat a moment as
+  a neighbourhood: it was inside the target for 47%, but at most 20 seconds away for 82%, so look left and right with
+  A / D. Find similar has no text, so no moments either
 - a small band of all keyframes of the video (for MVK, of the whole dive). "Browse in Fullscreen" opens it in Browse,
   on the keyframe you are on
 - the "VQA-Answer" field, where you can enter a textual answer for a Visual Question Answering Task. Two submit
@@ -194,10 +215,12 @@ And since nobody wins a competition by aiming a mouse, all of it works from the 
 | ← → ↑ ↓ | Through the results or the fullscreen keyframes, ↑ ↓ by row |
 | Shift+arrow | On a sequence (`A >> B`): through the stages of the chain. ↑ the first one, ← the previous, → and ↓ the next, round and round |
 | A / D | Previous / next keyframe on the band under the player. If that walks you off the grid, the arrows carry on from the card you left |
+| Shift+A / Shift+D | Previous / next best moment of the selected video, round and round. After a walk with A and D it carries on from the moment you left |
 | Ctrl+arrow | Back to the keyframe you were on before A and D. If it is gone, because you excluded its video or searched for something else, nothing happens |
 | Home / End | The first card / the last one loaded so far |
 | Ctrl+1, 2, 3 ... | Flip a signal, the number is on its tickbox. Ctrl+0 goes to the next dataset. In the search box they only change the setting, Enter then searches |
 | Ctrl+Enter | "Submit to DRES", with Ctrl so it does not go off by accident. "Yes, submit!" then takes Enter or Ctrl+Enter, and any other key calls it off and does its usual job, so an arrow also moves. Holding Enter down counts as one press, on purpose |
+| B | LHE: one card per video, or the list of keyframes |
 | F | All keyframes of the selected video, the same as "Browse in Fullscreen" |
 | C | Find similar |
 | V | Into the VQA answer field. Tab goes round the field and its two buttons there, Enter presses one and Enter again confirms |
@@ -218,6 +241,26 @@ replaces the browser's own tab switching and zoom reset while CLIMB has the focu
 thing).
 
 <img src="readme_images/similarity_search.png" alt="similarity_search.png" width="500"/>
+
+#### How to use Find similar without getting lost
+
+It takes one picture and shows you the frames that look most like it. It ignores your text completely, so it is not a
+better search, it is a way to walk: your text gets you into the right neighbourhood, C gets you to the right door.
+
+1. Search with text as usual, with the right dataset picked. Similar search stays inside that dataset.
+2. Do not look for the answer. Look for the card that **looks** most like it: same colours, same instrument from the
+   same side, same picture shape (round image, black bars, text on the edge). The right topic in the wrong look is
+   worse than the other way round.
+3. Click it. If a neighbouring frame fits better, walk there with A / D first: C uses the frame you are on.
+4. Press C. Repeat 2 and 3 with the new page. Every step should look more like the target than the one before.
+5. A wrong video keeps filling the page? Backspace throws it out and the similar search stays.
+6. Three or four steps without getting closer: stop. Your text is still in the search box, Enter brings the old
+   results back, start again from a different card.
+
+Good for LHE and MVK, where words run out quickly. Useless if you press it on a card you just kind of like: in a
+simulation on 30 LHE tasks the target was on screen for 10% after the text search, and after three more steps for 36% if
+the card was one of the three most similar ones on the page. The simulation knew what the target looks like, you only
+have the text, so expect less. Clicking at random got nowhere, as in life.
 
 Every submission shows a result box above the submit button: the verdict on the first line, e.g. CORRECT, and under
 "Info:" the rest of what DRES said (status code, a plain language summary, its own text). Green means a correct verdict,
@@ -467,6 +510,7 @@ video_processing/
             temporal.py        # `A >> B` chains: linking stages across time
             widen.py           # the background search that keeps a sequence growing
             fusion.py          # reciprocal rank fusion
+            moments.py         # the best moments of a video, and one card per video
             engine.py          # ties them together
         db/
             connection.py      # DB connections + a commit/rollback context manager
@@ -1341,19 +1385,42 @@ sign matched at rank 3 and the picture agreed, distantly, at 41. That ordering i
 because the weights are not equal: OCR at rank 20 is doing more for a scene than the visual retriever at rank 5, and
 sorting the badges by rank would cheerfully credit the wrong one. Sequence hits show no badges.
 
+##### One card per video, and the best moments
+
+Two views do not merge ranks, because they look at *every* keyframe in question instead of each signal's best 200: the
+best moments of one video, and the list of LHE's videos (`retrieval/moments.py`). Every keyframe gets its similarity
+to your words from the picture and from its caption, each is put on the same scale (z-score, how far above that
+signal's average) and the two are added.
+
+- **Best moments** compares the keyframes of one video with each other, takes the best and skips everything within 5
+  seconds of a better one. In LHE it is 20 seconds, and a keyframe counts together with its neighbours of 5 seconds
+  either side, because one lucky frame in an hour of pink means nothing. Takes about 10 ms, 30 ms in LHE.
+- **One card per video** ranks a video by the mean of its 5 best keyframes, compared over the whole collection. That
+  is 149,068 exact comparisons per signal, about a second on the laptop, and only works because LHE is small. The
+  badges say where each signal alone would have put the *video*. The two copies of a file that is there twice share
+  one card, `LHE25 = LHE39`.
+
+Only Visual, Caption and PeskaVLP can score every keyframe, so the other tickboxes do nothing here, and a search with
+`>>` or `video:` is searched the normal way. The LHE numbers come from 31 clips, 10 of them old VBS targets, described
+by an AI from a few frames each, so take them as a direction: 25% against 12% found after 150 pictures, but 33%
+against 28% after 624, where it is no longer clearly better. `CLIMB_MOMENTS_SHOWN`, `CLIMB_LONG_MOMENTS_SHOWN` and
+their neighbours in `config.py` set how many and how far apart.
+
 ##### Turning a signal off
 
-Under the search box are five tickboxes , Visual, Caption, OCR, ASR, Info , and in KIS the first four start ticked. Untick one and
-it is not searched at all, which is both quieter and faster, since the retriever never runs and its query never gets
-embedded. LHE gets a sixth, second in line: its own model, PeskaVLP (see 1.7), ticked whenever LHE is picked. OCR
-starts unticked for MVK and LHE (and in AVS): one surgical query, "bipolar forceps coagulating tissue", put 47
-OCR-only results on a first page of 48: 212 LHE keyframes show the surgical robot's instrument labels ("Fenestrated
-Bipolar Forceps", "ProGrasp Forceps"), and the OCR hits on those words outrank everything else.
+Under the search box are five tickboxes , Visual, Caption, OCR, ASR, Info , and in KIS the first four start ticked.
+Untick one and it is not searched at all, which is both quieter and faster, since the retriever never runs and its
+query never gets embedded. LHE gets a sixth, second in line: its own model, PeskaVLP (see 1.7), ticked in AVS and
+unticked in KIS. It knows its instruments, which is what an AVS task asks for, but not the scenes a KIS text
+describes: on 31 of those it put the right video 35th of 75, which is what you get for guessing. OCR starts unticked
+for MVK and LHE (and in AVS): one surgical query, "bipolar forceps coagulating tissue", put 47 OCR-only results on a
+first page of 48: 212 LHE keyframes show the surgical robot's instrument labels ("Fenestrated Bipolar Forceps",
+"ProGrasp Forceps"), and the OCR hits on those words outrank everything else.
 
 **Info** is the odd one out. It matches your words against what the uploader wrote about the whole video (title, tags,
 description, see 1.4.1), so it cannot say *which frame*. Instead of adding frames it re-orders the ones the other
 signals found: a frame gets a bonus for how well its video's description matches, the same weight / (60 + rank) as any
-other signal (`CLIMB_W_INFO`, 1.0 for now; on AVS topics it did not help, see below). Only V3C has info files, so in an
+other signal (`CLIMB_W_INFO`, 0.25; on AVS topics it did not help, see below). Only V3C has info files, so in an
 all-datasets search a V3C frame could earn a bonus an MVK frame never can. That is why Info follows the dataset
 dropdown: picking V3C ticks it, picking anything else (including "All datasets", the start) unticks it. After that the
 tickbox is yours to flip until the next dataset or KIS/AVS switch.
@@ -1374,7 +1441,7 @@ tag and "velo" finds `vélo`. A rare tag counts for more than a common one (`fla
 twelve, ln of how many videos over how many have it). Where the info files lost a character (`v?lo`), the `?` matches
 any one, but only when enough survived: a Korean tag that arrived as `?????` used to let its video through
 `tag:canon`, and would have matched every five-letter word. `tag:` uses the same keys now. Like Info it is a
-video-level prior with its own weight (`CLIMB_W_TAGS`, 1.0, unmeasured) and badge, and like Info it lifts every frame
+video-level prior with its own weight (`CLIMB_W_TAGS`, 0.25) and badge, and like Info it lifts every frame
 of the video it likes, so a well-tagged video can take most of a page.
 
 **ASR** follows the dropdown the same way, the other way round: picking MVK unticks it, everything else ticks it.
@@ -1406,19 +1473,33 @@ loops ("exhale, exhale, exhale"), some of them a perfectly innocent chorus, so i
 it is worth it, set it on one ASR shard (start at 8) and compare the rate in the logs. Finished videos stay as they
 are: a video with a transcript is never transcribed again.
 
-This exists because the badges made a problem impossible to ignore. OCR is weighted 4x on the reasoning that an exact
-match on a proper noun is close to proof , which it is, for a proper noun. But when your query is lowercase the
-lexical pass falls back to see every content word, so `a snowboarder doing a backflip` goes hunting for scenes whose
-subtitles say "backflip", and eight of those sit above the first actual snowboarder. Unticking OCR is how you say "not
-this time" for one query, instead of retuning the weights for every query forever.
+This exists because the badges made a problem impossible to ignore. OCR used to be weighted 4x on the reasoning that an
+exact match on a proper noun is close to proof, which it is, for a proper noun. But when your query is lowercase the
+lexical pass falls back to every content word, so `a snowboarder doing a backflip` goes hunting for scenes whose
+subtitles say "backflip", and eight of those sat above the first actual snowboarder.
 
-So a lowercase query now gets its own, lower OCR weight: 2.0 (`CLIMB_W_OCR_LOWERCASE`), while a query with a
-capitalised word in it keeps 4.0 for the words that look like names. Measured on the 90 TRECVID AVS topics, all
-lowercase, against no OCR at all: 4.0 cost 13.9 relevant shots on the first page of 48, 2.0 costs 7.2, and OCR found
-nothing relevant further down either. It is still a lot of trust in a word match: at 2.0 an OCR-only hit outranks
-any frame found by one other signal down to OCR rank 61, so a query whose words show up as text in more than 48 frames
-can still fill page one with them ("bipolar forceps coagulating tissue" in LHE does, 47 of 48). That is what the
-tickbox is for.
+So the weights got measured instead of argued about, on the 83 textual KIS tasks the VBS has published for 2019 to 2026
+([VBS-Archive](https://github.com/lucaro/VBS-Archive)), each asked three times, with one, two and all three hints, in
+the full V3C:
+
+| | before | now |
+|---|---|---|
+| OCR, query without a capitalised word (`CLIMB_W_OCR_LOWERCASE`) | 2.0 | 0.25 |
+| OCR, query with one, which is then all it looks for (`CLIMB_W_OCR`) | 4.0 | 1.0 |
+| ASR (`CLIMB_W_TRANSCRIPT`) | 1.0 | 0.25 |
+| Info, Tags (`CLIMB_W_INFO`, `CLIMB_W_TAGS`) | 1.0 | 0.25 |
+| Visual, Caption | 1.0 | 1.0 |
+| **target on page 1 (48 results)** | **34%** | **70%** |
+| target in the top 10 | 20% | 50% |
+| target first | 8% | 22% |
+
+It turns out shouting is not the same as being right. And because grading your own homework is easy, we also tried them
+on 37 tasks they were not tuned on, mostly with what teams really typed at VBS, typos included: target on page 1 24% ->
+48%. AVS shows about a quarter more relevant shots on page 1.
+
+Two things to keep in mind: the tasks describe what you see, so if you know what is written or said, use `text:...` or
+`said:...`, which keep their own weight of 8. And no weight saves you in LHE: on 10 old LHE tasks the target made page 1
+for 2 of 30 queries, before and after. One uterus looks a lot like the next one.
 
 The tickboxes do **not** gag `text:...` or `said:...`. Those only run because you typed them, and an is an
 instruction rather than a preference , so an explicit phrase search still works with OCR unticked, which beats

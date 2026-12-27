@@ -8,4 +8,6 @@ router.get('/widen', searchController.widenSearch);
 
 router.get('/similar/:keyframe_id', searchController.findSimilar);
 
+router.get('/moments/:video_id', searchController.videoMoments);
+
 module.exports = router;

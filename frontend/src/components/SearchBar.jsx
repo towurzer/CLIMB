@@ -29,7 +29,7 @@ const filtersFor = (collection) =>
     (collection && collection !== "V3C" ? FILTERS.filter((filter) => filter !== "tag:") : FILTERS);
 
 function SearchBar({input, onInputChange, focusRequested, onFocused, onSecondTab, onSearch, loading, history,
-                       sources, onToggleSource, collection, onChangeCollection}) {
+                       sources, onToggleSource, collection, onChangeCollection, byVideo, onToggleByVideo}) {
     const [showHistory, setShowHistory] = useState(false);
     const inputRef = useRef(null);
     const wrapperRef = useRef(null);
@@ -185,6 +185,17 @@ function SearchBar({input, onInputChange, focusRequested, onFocused, onSecondTab
                         </label>
                     );
                 })}
+                {/* Only where it can be searched that way, see canSearchByVideo */}
+                {onToggleByVideo && (
+                    <label
+                        className={`source-toggle by-video-toggle${byVideo ? " active" : ""}`}
+                        title="One card per video, the likeliest video first. Its best moments are in the sidebar"
+                    >
+                        <input type="checkbox" checked={byVideo} disabled={loading} onChange={onToggleByVideo}/>
+                        One card per video
+                        <span className="source-key">B</span>
+                    </label>
+                )}
             </div>
 
             {showHistory && history.length > 0 && (

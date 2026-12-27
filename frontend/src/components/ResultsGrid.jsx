@@ -40,6 +40,7 @@ function ResultsGrid({
     onOpenKeyframes,
     onExcludeVideo,
     marks = NO_MARKS,
+    byVideo = false, // one card per video, which stays selected wherever in the video one goes
 }) {
     const selectedRef = useRef(null);
 
@@ -69,7 +70,8 @@ function ResultsGrid({
                 const gaps = result.temporal_gaps_ms || [];
                 const anchorSelected = isSameScene(selectedResult, result);
                 const isSelected =
-                    anchorSelected || partners.some((p) => isSameScene(selectedResult, p));
+                    anchorSelected || partners.some((p) => isSameScene(selectedResult, p))
+                    || (byVideo && [result.video_id, ...(result.twins || [])].includes(selectedResult?.video_id));
                 const isCovered = marks.coveredVideos.has(result.video_id);
                 const teamHits = marks.teamHits.get(result.video_id);
                 // Not for a chain: the anchor's own signals explain why *it* matched, which says nothing about why the sequence did
@@ -148,7 +150,7 @@ function ResultsGrid({
                             </div>
                         )}
                         <div className="result-label">
-                            {result.video_id} / scene {result.scene_id}
+                            {[result.video_id, ...(result.twins || [])].join(" = ")} / scene {result.scene_id}
                         </div>
                         {found.length > 0 && (
                             <div

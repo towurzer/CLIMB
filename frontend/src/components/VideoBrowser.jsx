@@ -230,10 +230,20 @@ function VideoBrowser({
         setShotsTotal(null);
     };
 
+    // The grid loads as one scrolls. A keyframe selected from the sidebar (a best moment, the
+    // filmstrip) can be further down than that, so it loads up to there.
+    const showKeyframe = (videoId, keyframeId) => {
+        const isOnScreen = videoId === selectedVideo.video_id
+            || recording.clips.some((clip) => clip.video_id === videoId);
+        if (isOnScreen && !containsKeyframe(shots, keyframeId)) {
+            openShots(selectedVideo, openedByDeepLink, keyframeId);
+        }
+    };
+
     // App listens for the keys: Esc twice does what the back button does, Delete takes this video.
     useEffect(() => {
         if (!selectedVideo) return;
-        shotView.current = {back: handleBack, videoId: selectedVideo.video_id};
+        shotView.current = {back: handleBack, videoId: selectedVideo.video_id, showKeyframe};
         return () => {
             shotView.current = null;
         };
@@ -290,7 +300,7 @@ function VideoBrowser({
                   : selectedVideo.duration_sec)} · {selectedVideo.fps}fps
             </span>
           </span>
-                    <span className="shortcuts-hint">Arrows move · A D keyframe · Ctrl+Enter submit · Backspace exclude + back · V answer · Space hold or play · L loop · Ctrl+Home End set time · Esc Esc back</span>
+                    <span className="shortcuts-hint">Arrows move · A D keyframe · Shift+A D best moment · Ctrl+Enter submit · Backspace exclude + back · V answer · Space hold or play · L loop · Ctrl+Home End set time · Esc Esc back</span>
                 </div>
                 {shotsLoading ? (
                     <div className="browse-loading">Loading shots...</div>

@@ -1,6 +1,7 @@
 import {useEffect, useRef} from "react";
 import {isTeamScene, NO_MARKS} from "../avsView";
 import {sceneKey} from "../sceneKey";
+import {scrollWithin} from "../scrollWithin";
 import {formatTimecode} from "../timecode";
 import {clipLabel} from "../useRecording";
 
@@ -13,19 +14,14 @@ function ShotBrowser({
     onBrowseAll,
     marks = NO_MARKS,
 }) {
+    const stripRef = useRef(null);
     const activeRef = useRef(null);
     const {recordingId, clips, scenes: shots, loading} = recording;
     const multiClip = clips.length > 1;
 
     // Scroll active keyframe into view
     useEffect(() => {
-        if (activeRef.current) {
-            activeRef.current.scrollIntoView({
-                behavior: "smooth",
-                block: "nearest",
-                inline: "center",
-            });
-        }
+        scrollWithin(stripRef.current, activeRef.current);
     }, [currentKeyframeId, shots]);
 
     if (loading) {
@@ -53,7 +49,7 @@ function ShotBrowser({
             </div>
             {/* One thumb per keyframe. Scene boundaries stay visible as a gap plus the shot index,
                 clip boundaries additionally as the clip number. */}
-            <div className="shot-strip">
+            <div className="shot-strip" ref={stripRef}>
                 {shots.flatMap((shot, s) => {
                     const clipStart = multiClip && (s === 0 || shots[s - 1].video_id !== shot.video_id);
                     // Mark scenes already submitted in the AVS session so nobody resubmits.

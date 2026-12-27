@@ -417,6 +417,10 @@ body {
     border-color: #45536f;
 }
 
+.by-video-toggle {
+    margin-left: 10px;
+}
+
 .source-toggle input {
     accent-color: #5b8def;
     width: 13px;
@@ -537,8 +541,24 @@ body {
     font-size: 13px;
     color: #888;
     display: flex;
+    gap: 16px;
     justify-content: space-between;
     align-items: center;
+}
+
+/* A task text can be 130 words: one line of it, and the notes behind it stay in one piece. */
+.results-summary {
+    flex: none;
+    max-width: 60%;
+}
+
+.results-query {
+    display: inline-block;
+    max-width: min(60ch, 20vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
 }
 
 .shortcuts-hint {
@@ -1204,6 +1224,110 @@ body {
 .results-panel::-webkit-scrollbar-thumb {
     background: #333;
     border-radius: 3px;
+}
+
+/* ── Best moments of the selected video ── */
+.best-moments {
+    margin-top: 8px;
+}
+
+.best-moments-title {
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #888;
+}
+
+.best-moments-title .source-key {
+    margin-left: 6px;
+    font-weight: 400;
+}
+
+/* As high as one row while they load, so the filmstrip below does not jump, and never higher than
+   three: LHE has 24 moments, the rest scroll. */
+.best-moments-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    min-height: 58px;
+    max-height: 186px;
+    overflow-y: auto;
+}
+
+.best-moments-grid::-webkit-scrollbar {
+    width: 4px;
+}
+
+.best-moments-grid::-webkit-scrollbar-thumb {
+    background: #444;
+    border-radius: 2px;
+}
+
+.best-moment {
+    position: relative;
+    padding: 0;
+    overflow: hidden;
+    background: #222;
+    border: 2px solid transparent;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.best-moment:hover {
+    border-color: #555;
+}
+
+.best-moment.active {
+    border-color: #5b8def;
+}
+
+.best-moment img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+}
+
+.best-moment.submitted img {
+    opacity: 0.5;
+}
+
+/* ── The same video under another id ── */
+.twin-note {
+    padding: 6px 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #e8c48a;
+    background: #2a2115;
+    border: 1px solid #6b4f22;
+    border-radius: 6px;
+}
+
+.twin-note button {
+    margin-left: 8px;
+    padding: 1px 8px;
+    font-size: 11px;
+    color: #fff;
+    background: #4a3a1c;
+    border: 1px solid #8a6a30;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+/* ── A search text that was too long for a model ── */
+.unread-note {
+    margin: 0 8px 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: #e8c48a;
+    background: #2a2115;
+    border: 1px solid #6b4f22;
+    border-radius: 6px;
+}
+
+.unread-text {
+    color: #fff;
 }
 
 /* ── Shot Browser ── */

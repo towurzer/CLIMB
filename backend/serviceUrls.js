@@ -1,9 +1,10 @@
 const path = require('path');
 require('dotenv').config({path: path.resolve(__dirname, '../.env')});
 
+// Callers append paths that start with a slash, so a URL must not end in one.
 const resolveUrl = (host, port) =>
     host.startsWith('http://') || host.startsWith('https://')
-        ? host
+        ? host.replace(/\/+$/, '')
         : `http://${host}:${port}`;
 
 module.exports = {

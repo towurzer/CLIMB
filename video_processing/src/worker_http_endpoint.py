@@ -55,6 +55,8 @@ class SearchRequest(BaseModel):
     # A source left out is not run at all, so switching one off makes the search cheaper as well
     # as quieter. See SOURCE_RETRIEVERS in retrieval/engine.py.
     sources: list | None = None
+    # One result per video instead of one per keyframe, for a dataset small enough to score whole.
+    by_video: bool = False
 
 
 @app.get("/api/health")
@@ -84,7 +86,7 @@ def do_search(request: SearchRequest):
     result = search_engine.search(
         request.prompt, exclude=request.exclude, top_k=request.top_k,
         collection=request.collection, weights=request.weights, depth=request.depth,
-        sources=request.sources,
+        sources=request.sources, by_video=request.by_video,
     )
     return {
         "results": result.results,
@@ -96,6 +98,10 @@ def do_search(request: SearchRequest):
         "filters": result.filters,
         # Null unless it is a sequence: the first depth to ask /api/search/widen for.
         "widen_next_depth": result.widen_next_depth,
+        # Null unless the text was too long for a model: which one, and the part it did not read.
+        "unread": result.unread,
+        # Null unless the results are one per video: the signals that ranked the videos.
+        "by_video": result.by_video,
     }
 
 
@@ -127,6 +133,22 @@ def do_widen(request: WidenRequest):
         "cancelled": result.cancelled,
         "timings_ms": result.timings,
     }
+
+
+class MomentsRequest(BaseModel):
+    prompt: str
+    video_id: str
+    collection: str | None = None
+    sources: list | None = None
+
+
+@app.post("/api/moments")
+def do_moments(request: MomentsRequest):
+    """The best moments of one video (an MVK dive counts as one) for the text of a search."""
+    _require_engine()
+    result = search_engine.moments(request.prompt, request.video_id, collection=request.collection,
+                                   sources=request.sources)
+    return {"results": result.results, "signals": result.signals_used, "timings_ms": result.timings}
 
 
 class SimilarRequest(BaseModel):

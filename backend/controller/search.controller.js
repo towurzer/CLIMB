@@ -14,7 +14,8 @@ const CACHE_TTL_SECONDS = parseInt(process.env.SEARCH_CACHE_TTL_SECONDS || '300'
 // v4 adds contributions (per-signal share of the fused score)
 // v5 adds filters (each text:/said:/tag:/video: requirement and how many videos met it)
 // v6 adds widen (the next depth of a sequence's background search)
-const CACHE_VERSION = 'v6';
+// v7 adds unread (the part of the text a model did not read) and by_video
+const CACHE_VERSION = 'v7';
 
 const cacheKey = (kind, parts) =>
     `search:${CACHE_VERSION}:${kind}:${crypto.createHash('sha1').update(JSON.stringify(parts)).digest('hex')}`;
@@ -69,8 +70,12 @@ const parseTextSearch = (req) => ({
     exclude: (req.query.exclude || '').split(',').map((v) => v.trim()).filter(Boolean),
     sources: (req.query.sources || '').split(',').map((v) => v.trim().toLowerCase())
         .filter(Boolean).sort(),
-    collection: parseCollection(req)
+    collection: parseCollection(req),
+    byVideo: req.query.by_video === '1'
 });
+
+const textSearchKey = (q, {exclude, sources, collection, byVideo}) =>
+    [q, exclude, sources, collection, byVideo];
 
 exports.searchVideos = async (req, res) => {
     try {
@@ -80,10 +85,11 @@ exports.searchVideos = async (req, res) => {
         const {page, perPage, offset} = parsePaging(req);
         // Which sources to search. Absent means all of them, which is also what the UI sends when
         // every checkbox is ticked.
-        const {exclude, sources, collection} = parseTextSearch(req);
+        const search = parseTextSearch(req);
+        const {exclude, sources, collection, byVideo} = search;
 
-        const {payload, cached} = await deepResults('text', [q, exclude, sources, collection], () =>
-            queries.searchByText(q, exclude, RESULT_DEPTH, sources, collection));
+        const {payload, cached} = await deepResults('text', textSearchKey(q, search), () =>
+            queries.searchByText(q, exclude, RESULT_DEPTH, sources, collection, byVideo));
 
         // Anchors, for a sequence query -
         const filtered = applyAvsFilter(payload.results, req);
@@ -102,6 +108,8 @@ exports.searchVideos = async (req, res) => {
             cached,
             temporal: payload.temporal,
             filters: payload.filters,
+            unread: payload.unread,
+            by_video: payload.by_video,
             // What a background search adds is paged from the cache, so without Redis there is
             // nowhere to keep it and none runs.
             widen: cache.isAvailable() ? payload.widen ?? null : null,
@@ -124,8 +132,9 @@ exports.widenSearch = async (req, res) => {
         const {q, client} = req.query;
         if (!q) return res.status(400).json({error: "Query parameter 'q' is required"});
 
-        const {exclude, sources, collection} = parseTextSearch(req);
-        const key = cacheKey('text', [q, exclude, sources, collection]);
+        const search = parseTextSearch(req);
+        const {exclude, sources, collection} = search;
+        const key = cacheKey('text', textSearchKey(q, search));
         const before = await cache.get(key);
         const depth = before?.widen?.next_depth ?? null;
         if (depth === null) {
@@ -154,6 +163,23 @@ exports.widenSearch = async (req, res) => {
             depth,
             next_depth: rung.next_depth
         });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({error: 'Internal Server Error'});
+    }
+};
+
+/** The best moments of one video for the text of a search, for the sidebar. */
+exports.videoMoments = async (req, res) => {
+    try {
+        const {q} = req.query;
+        if (!q) return res.status(400).json({error: "Query parameter 'q' is required"});
+
+        const {sources, collection} = parseTextSearch(req);
+        const videoId = req.params.video_id;
+        const {payload} = await deepResults('moments', [q, videoId, sources, collection], () =>
+            queries.momentsOfVideo(q, videoId, sources, collection));
+        res.status(200).json({query: q, video_id: videoId, results: payload});
     } catch (error) {
         console.error(error);
         res.status(500).json({error: 'Internal Server Error'});

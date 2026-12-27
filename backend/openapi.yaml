@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Video Retrieval API",
-    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.",
-    "version": "2.5.0"
+    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.\n\nv2.6.0: GET /climb/search/moments/{video_id} answers where in one video a query fits best. `by_video=1` on a search of a small collection answers with one result per video. A search says in `unread` what a model left out of a text that was too long for it, and each clip of a recording names its `twins`, the same file under another id.",
+    "version": "2.6.0"
   },
   "servers": [
     {
@@ -249,6 +249,18 @@
             "schema": {
               "type": "integer",
               "minimum": 0
+            }
+          },
+          {
+            "name": "by_video",
+            "in": "query",
+            "required": false,
+            "description": "1 for one result per video, the likeliest video first, each showing its best moment. Only for a collection small enough to score whole (MVK, LHE), a query with plain words and without `>>` or video:, and with visual, caption or peskavlp among the sources; anything else is searched as usual and answers `by_video: null`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
             }
           }
         ],
@@ -927,6 +939,13 @@
                           },
                           "video_url": {
                             "type": "string"
+                          },
+                          "twins": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Other ids of the same file. LHE has five files twice."
                           }
                         }
                       }
@@ -1065,6 +1084,86 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/climb/search/moments/{video_id}": {
+      "get": {
+        "summary": "Where in one video a text query fits best",
+        "description": "Every keyframe of the video (for MVK, of the whole dive) is scored by the ticked ones of visual, caption and the collection's own model, and the best ones that are far enough apart come back, best first: 4 of them, 24 for LHE. Each is a complete search result. Empty for a sequence and for a query without plain words.",
+        "operationId": "videoMoments",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "description": "A video, a clip of an MVK dive or the dive",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "The text of the search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "The sources of the search. With neither visual nor caption among them both are used.",
+            "schema": {
+              "type": "string",
+              "example": "visual,caption,asr"
+            }
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "description": "The collection the search was limited to; the collection's own model only takes part with it.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "V3C",
+                "MVK",
+                "LHE"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The best moments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "video_id": {
+                      "type": "string"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SearchResult"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query parameter 'q' is missing"
           }
         }
       }
@@ -1463,6 +1562,43 @@
                 "stage": {
                   "type": "integer",
                   "description": "Which stage of a sequence query it belongs to; absent for a plain query"
+                }
+              }
+            }
+          },
+          "unread": {
+            "type": "array",
+            "nullable": true,
+            "description": "Null unless the text was too long for a model that searched. SigLIP2 (visual) reads 64 tokens, about 45 words.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "signal": {
+                  "type": "string",
+                  "example": "visual"
+                },
+                "stage": {
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "Which stage of a sequence query, null for a plain query"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "The end of the text, which that model did not read"
+                }
+              }
+            }
+          },
+          "by_video": {
+            "type": "object",
+            "nullable": true,
+            "description": "Null unless the results are one per video. Each result then has `twins`, the other ids of the same file, if there are any, and `signals` holds the rank each signal alone gives the video.",
+            "properties": {
+              "signals": {
+                "type": "array",
+                "description": "The signals that ranked the videos",
+                "items": {
+                  "type": "string"
                 }
               }
             }

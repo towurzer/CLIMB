@@ -17,7 +17,7 @@ from config import Config
 from db.pool import ConnectionPool
 from pipeline import device, visual_models
 from pipeline.embed import vector_counts
-from retrieval import fusion, query_parser, retrievers, temporal, widen
+from retrieval import fusion, moments, query_parser, retrievers, temporal, widen
 from retrieval.retrievers import Scope
 
 SELECT_MODEL = "SELECT model_id, name, dims FROM embedding_model WHERE name = %s;"
@@ -39,6 +39,10 @@ SOURCE_RETRIEVERS = {
     # A collection's own visual model (PeskaVLP for LHE), with its own tickbox for that dataset.
     **{signal: (signal,) for signal in sorted(set(visual_models.SIGNALS.values()))},
 }
+
+# The signals that score every keyframe by how alike it is, which best moments and the list of videos
+# rank by (retrieval/moments.py), next to a collection's own visual model.
+MOMENT_SIGNALS = ("visual", "caption")
 
 # Signals that rank videos, not keyframes. They join after the frame-level fusion
 # (fusion.apply_video_prior), re-ordering what the others found.
@@ -156,6 +160,8 @@ LINK_ROWS = """
 
 VIDEO_OF = "SELECT keyframe_id, video_id FROM keyframes WHERE keyframe_id = ANY (%(ids)s);"
 
+COLLECTION_OF = "SELECT collection FROM videos WHERE video_id = %(video_id)s;"
+
 # LINK_ROWS and VIDEO_OF in one, once for all the rungs of a background search.
 WHERE_KEYFRAMES = """
     SELECT k.keyframe_id, k.video_id, t.recording_id, k.ts_ms + t.offset_ms
@@ -206,6 +212,11 @@ class SearchResult:
     filters: list = None
     # The first rung of the background search (retrieval/widen.py), for a sequence only.
     widen_next_depth: int = None
+    # What the query's text was too long for: one {signal, stage, text} per model that did not read
+    # all of it, `text` being the part it did not read. `stage` is None unless it is a sequence.
+    unread: list = None
+    # Present when the results are one per video: the signals that ranked the videos.
+    by_video: dict = None
 
 
 @dataclass
@@ -430,14 +441,46 @@ class SearchEngine:
     def embed_query_text(self, text: str) -> str:
         return self.embed_query_text_batch([text])[0]
 
+    def _parse(self, query):
+        conf = self.conf
+        return query_parser.parse_temporal(query, conf.TEMPORAL_DEFAULT_DELTA_MS,
+                                           conf.TEMPORAL_MAX_DELTA_MS, conf.TEMPORAL_MAX_STAGES)
+
+    def _unread(self, parsed, collection, allowed) -> list:
+        """What the models of this search leave out of the query's text, see SearchResult.unread."""
+        from pipeline.text_embed import as_query
+
+        def enabled(name):
+            return allowed is None or name in allowed
+
+        readers = [(spec["signal"], spec["encode"].chars_read)
+                   for spec in (self.visual_model, self.domain_model_for(collection))
+                   if spec and enabled(spec["signal"])]
+        if self.text_model and enabled("caption"):
+            prefix = len(as_query(""))
+            readers.append(("caption", lambda text: visual_models.chars_read(
+                self.text_model["tokenizer"], as_query(text), self.conf.TEXT_MAX_TOKENS,
+                padding=True) - prefix))
+
+        unread = []
+        for number, stage in enumerate(parsed.stages, start=1):
+            for signal, chars_read in readers if stage.has_free_text else ():
+                rest = stage.free_text[chars_read(stage.free_text):].strip()
+                if rest:
+                    unread.append({"signal": signal, "text": rest,
+                                   "stage": number if parsed.is_temporal else None})
+        return unread
+
     @_foreground
     @_own_connection
     def search(self, conn, query: str, exclude=None, top_k=None, collection=None,
-               weights=None, depth=None, sources=None) -> SearchResult:
+               weights=None, depth=None, sources=None, by_video=False) -> SearchResult:
+        """
+        `by_video` answers with one result per video instead (see _search_by_video), for a query and
+        a collection that can be ranked that way; any other is searched as usual.
+        """
         conf = self.conf
-        parsed = query_parser.parse_temporal(
-            query, conf.TEMPORAL_DEFAULT_DELTA_MS, conf.TEMPORAL_MAX_DELTA_MS,
-            conf.TEMPORAL_MAX_STAGES)
+        parsed = self._parse(query)
         top_k = top_k or conf.SEARCH_TOP_K
         domain = self.domain_model_for(normalize_collection(collection))
         weights = {**conf.rrf_weights(),
@@ -446,17 +489,129 @@ class SearchEngine:
         scope, filters = self._base_scope(conn, parsed, exclude, normalize_collection(collection))
 
         allowed = _allowed_retrievers(sources)
+        unread = self._unread(parsed, scope.collection, allowed) or None
 
         if parsed.is_temporal:
-            return self._search_temporal(conn, parsed, scope, filters, weights, top_k, depth,
-                                         allowed)
+            result = self._search_temporal(conn, parsed, scope, filters, weights, top_k, depth,
+                                           allowed)
+            result.unread = unread
+            return result
+
+        # With `video:` the videos are chosen already, and a text without words cannot rank any.
+        if (by_video and scope.small_collection and parsed.stages[0].has_free_text
+                and scope.only is None and self._moment_signals(scope.collection, allowed)):
+            result = self._search_by_video(conn, parsed.stages[0], scope, top_k, allowed)
+            result.unread = unread
+            return result
 
         fused, timings, lists, stage_filters = self._retrieve(
             conn, parsed.stages[0], scope, weights, depth or conf.RETRIEVER_DEPTH, top_k, allowed)
         filters += stage_filters
         return SearchResult(results=self._enrich(conn, fused), timings=timings,
                             signals_used=[n for n, r in lists.items() if r],
-                            filters=filters or None)
+                            filters=filters or None, unread=unread)
+
+    def _moment_signals(self, collection, allowed) -> list:
+        """The signals of MOMENT_SIGNALS and the collection's own model that a request permits."""
+        domain = self.domain_model_for(collection)
+        names = [name for name in MOMENT_SIGNALS if name != "caption" or self.text_model]
+        names += [domain["signal"]] if domain else []
+        return [name for name in names if allowed is None or name in allowed]
+
+    def _spacing(self, collection) -> moments.Spacing:
+        conf = self.conf
+        if collection in conf.LONG_VIDEO_COLLECTIONS:
+            return moments.Spacing(conf.LONG_MOMENTS_SHOWN, conf.LONG_MOMENT_GAP_MS,
+                                   conf.LONG_MOMENT_SMOOTH_MS)
+        return moments.Spacing(conf.MOMENTS_SHOWN, conf.MOMENT_GAP_MS)
+
+    def _score_frames(self, conn, text, scope, names, timings) -> tuple:
+        """
+        Every keyframe of the scope and how alike each is to the text: (Frames, {signal: values}).
+        The values are empty when no signal answered.
+        """
+        started = time.monotonic()
+        signals = []
+        for name in names:
+            if name == "caption":
+                spec, table = self.text_model, "caption_embedding"
+                vector = self.embed_query_text(text)
+            else:
+                spec = self.visual_model if name == "visual" else self.domain_model_for(
+                    scope.collection)
+                vector, table = self.embed_query_visual(text, spec), "keyframe_embedding"
+            signals.append(moments.Signal(name, table, spec["model_id"], spec["dims"], vector))
+        timings["embed"] = round((time.monotonic() - started) * 1000, 1)
+
+        jobs = [("frames", lambda c: moments.fetch_frames(c, scope))]
+        jobs += [(signal.name, functools.partial(moments.fetch_similarities, scope=scope,
+                                                 signal=signal)) for signal in signals]
+        rows = {}
+        for name, found, ms in self._run_retrievers(conn, jobs):
+            rows[name], timings[name] = found, ms
+        frames = moments.frames_of(rows.pop("frames"))
+        if not len(frames.keyframe_ids):
+            return frames, {}
+        return frames, {name: moments.aligned(frames, found)
+                        for name, found in rows.items() if found}
+
+    def _search_by_video(self, conn, stage, scope, top_k, allowed) -> SearchResult:
+        """
+        One result per video of a small collection, best video first, each showing its best moment. The
+        same video under two ids is one result, `twins` being the other ids.
+
+        For LHE, where the frames of every operation look alike: the list of frames hardly ever had the
+        right one on its first page, but opening the videos in this order found the target within 150
+        pictures for 25% of the tasks instead of 12% (EXPERIMENTS.md, 2026-12-25). An MVK dive is one video.
+        """
+        timings = {}
+        scope, filters = self._apply_filters(conn, stage, scope)
+        ranked, twins, names = [], {}, []
+        if scope.only != ():
+            frames, similarities = self._score_frames(
+                conn, stage.free_text, scope, self._moment_signals(scope.collection, allowed), timings)
+            names = list(similarities)
+            if names:
+                started = time.monotonic()
+                ranked, twins = moments.rank_recordings(
+                    frames, similarities, self._spacing(scope.collection), self.conf.BY_VIDEO_TOP_FRAMES)
+                timings["videos"] = round((time.monotonic() - started) * 1000, 1)
+        results = self._enrich(conn, ranked[:top_k])
+        for result in results:
+            result["twins"] = twins.get(result["keyframe_id"], [])
+        return SearchResult(results=results, timings=timings, signals_used=names,
+                            filters=filters or None, by_video={"signals": names})
+
+    @_foreground
+    @_own_connection
+    def moments(self, conn, query: str, video_id: str, collection=None, sources=None) -> SearchResult:
+        """
+        The best moments of the recording a video belongs to, for the text of a query. None for a
+        sequence, whose results already are moments, and for a query without plain words.
+
+        `collection` and `sources` are those of the search: they decide which signals take part. With
+        none of them ticked that can score every keyframe, Visual and Caption do.
+        """
+        timings = {}
+        parsed = self._parse(query)
+        clips = self._resolve_videos(conn, [video_id])
+        if parsed.is_temporal or not parsed.stages[0].has_free_text or not clips:
+            return SearchResult(results=[], timings=timings, signals_used=[])
+        with conn.cursor() as cur:
+            cur.execute(COLLECTION_OF, {"video_id": clips[0]})
+            own_collection = cur.fetchone()[0]
+
+        # The collection's own model only took part if the search was limited to that collection.
+        searched = normalize_collection(collection)
+        scope = Scope(collection=searched if searched == own_collection else None, only=clips)
+        names = (self._moment_signals(scope.collection, _allowed_retrievers(sources))
+                 or self._moment_signals(None, None))
+        frames, similarities = self._score_frames(conn, parsed.stages[0].free_text, scope, names,
+                                                  timings)
+        ranked = (moments.best_moments(frames, similarities, self._spacing(own_collection))
+                  if similarities else [])
+        return SearchResult(results=self._enrich(conn, ranked), timings=timings,
+                            signals_used=list(similarities))
 
     def _resolve_videos(self, conn, ids) -> tuple:
         """Every clip of the recordings named by clip or recording ids. Unknown ids add nothing."""

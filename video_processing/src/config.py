@@ -146,28 +146,27 @@ class Config:
     OCR_MIN_RANK: float = float(os.getenv("CLIMB_OCR_MIN_RANK") or 0.01)
     OCR_TRIGRAM_THRESHOLD: float = 0.45
 
-    # RRF weights. OCR is weighted far above the rest deliberately: an exact match on a proper noun
-    # is close to proof, and it is the one thing embeddings cannot represent at all. The others are
-    # comparable to each other, so they stay at 1.
+    # RRF weights, set on the 83 public VBS textual KIS tasks of 2019-2026 in the full V3C, each asked
+    # with the text of hint 1, 1-2 and 1-3 (EXPERIMENTS.md, 2026-12-25). A frame of the target is on
+    # page 1 for 70% of the queries with these, for 34% with OCR 4.0 / 2.0 and the rest at 1.0.
     RRF_WEIGHT_VISUAL: float = float(os.getenv("CLIMB_W_VISUAL") or 1.0)
-    RRF_WEIGHT_OCR: float = float(os.getenv("CLIMB_W_OCR") or 4.0)
-    # OCR's weight when the query has no mid-sentence capitalised word, so every content word is
-    # ORed against the OCR text ("a man stands next to a bicycle"). On the 90 TRECVID AVS topics
-    # (all lowercase) each step up cost relevant shots on page 1 against no OCR: 1.0 -1.4, 2.0
-    # -7.2, 4.0 -13.9, with AP and recall flat (EXPERIMENTS.md, 2026-11-02). At 2.0 an OCR-only hit
-    # still beats the best single visual hit through OCR rank 61.
-    RRF_WEIGHT_OCR_LOWERCASE: float = float(os.getenv("CLIMB_W_OCR_LOWERCASE") or 2.0)
+    # OCR's weight when the query has a mid-sentence capitalised word, which is then all it looks for.
+    # Above 1.0 OCR-only hits push the target down even when the word is a name on screen.
+    RRF_WEIGHT_OCR: float = float(os.getenv("CLIMB_W_OCR") or 1.0)
+    # OCR's weight when it has none, so every content word is ORed against the OCR text ("a man
+    # stands next to a bicycle"). 0 to 0.5 measure the same.
+    RRF_WEIGHT_OCR_LOWERCASE: float = float(os.getenv("CLIMB_W_OCR_LOWERCASE") or 0.25)
     RRF_WEIGHT_CAPTION: float = float(os.getenv("CLIMB_W_CAPTION") or 1.0)
-    RRF_WEIGHT_TRANSCRIPT: float = float(os.getenv("CLIMB_W_TRANSCRIPT") or 1.0)
+    # The KIS texts describe what is seen, hardly ever what is said; said:"..." has its own weight.
+    RRF_WEIGHT_TRANSCRIPT: float = float(os.getenv("CLIMB_W_TRANSCRIPT") or 0.25)
     # Explicit text:"..." / said:"..." searches outrank everything -- the user told us what to find.
     RRF_WEIGHT_PHRASE: float = float(os.getenv("CLIMB_W_PHRASE") or 8.0)
     # The V3C uploader's title, tags and description, matched against the query. A video-level
-    # prior: it re-orders keyframes the other signals found, never adds any. 1.0 like the others
-    # until WP9 can measure it.
-    RRF_WEIGHT_INFO: float = float(os.getenv("CLIMB_W_INFO") or 1.0)
+    # prior: it re-orders keyframes the other signals found, never adds any.
+    RRF_WEIGHT_INFO: float = float(os.getenv("CLIMB_W_INFO") or 0.25)
     # Query words that are tags of a video (retrievers.tags). Video-level like info, re-ordering
-    # what the frame-level signals found; 1.0 until WP9 can measure it.
-    RRF_WEIGHT_TAGS: float = float(os.getenv("CLIMB_W_TAGS") or 1.0)
+    # what the frame-level signals found.
+    RRF_WEIGHT_TAGS: float = float(os.getenv("CLIMB_W_TAGS") or 0.25)
     # How many videos the info and tags retrievers rank.
     INFO_DEPTH: int = int(os.getenv("CLIMB_INFO_DEPTH") or 500)
 
@@ -183,6 +182,24 @@ class Config:
     TEMPORAL_STAGE_TOP_K: int = int(os.getenv("CLIMB_TEMPORAL_STAGE_TOP_K") or 1000)
     # A long video can contain dozens of legal chains; without a cap it owns the whole grid.
     TEMPORAL_MAX_PER_VIDEO: int = int(os.getenv("CLIMB_TEMPORAL_MAX_PER_VIDEO") or 3)
+
+    # --- Best moments and the list of videos (see retrieval/moments.py) ---
+    # The sidebar's best moments of the selected video: how many, and how far apart. In V3C the target
+    # was among the best 4 of the right video for 85% (EXPERIMENTS.md, 2026-12-25).
+    MOMENTS_SHOWN: int = int(os.getenv("CLIMB_MOMENTS_SHOWN") or 4)
+    MOMENT_GAP_MS: int = int(os.getenv("CLIMB_MOMENT_GAP_MS") or 5_000)
+    # The same for collections of long videos that all look alike: more moments, further apart, each
+    # keyframe scored together with its neighbours. Of the right LHE video, one of the best 12 was in the
+    # target for 38% and at most 20 s from it for 70%, of the best 24 for 47% and 82%.
+    LONG_VIDEO_COLLECTIONS: tuple = tuple(
+        name.strip().upper() for name in (os.getenv("CLIMB_LONG_VIDEO_COLLECTIONS")
+                                          if os.getenv("CLIMB_LONG_VIDEO_COLLECTIONS") is not None
+                                          else "LHE").split(",") if name.strip())
+    LONG_MOMENTS_SHOWN: int = int(os.getenv("CLIMB_LONG_MOMENTS_SHOWN") or 24)
+    LONG_MOMENT_GAP_MS: int = int(os.getenv("CLIMB_LONG_MOMENT_GAP_MS") or 20_000)
+    LONG_MOMENT_SMOOTH_MS: int = int(os.getenv("CLIMB_LONG_MOMENT_SMOOTH_MS") or 5_000)
+    # In the list of videos a video counts as much as the mean of this many of its best keyframes.
+    BY_VIDEO_TOP_FRAMES: int = int(os.getenv("CLIMB_BY_VIDEO_TOP_FRAMES") or 5)
 
     # --- The background search that grows a sequence's results (retrieval/widen.py) ---
     # How many videos the stages' top frames pick for ranking by exact distance. For 3 stages that
