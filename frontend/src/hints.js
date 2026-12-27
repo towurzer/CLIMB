@@ -15,8 +15,20 @@ export function hintTarget(hint) {
         : `${hint.video_id} · ${time}`;
 }
 
-/** A DRES verdict in words; only CORRECT and INDETERMINATE reach the team. */
-export const resultLabel = (verdict) => (verdict === "CORRECT" ? "Correct" : "Ungraded");
+/** A DRES verdict in words. A rejected submission only reaches the team if it was ungraded at first. */
+export const resultLabel = (verdict) =>
+    ({CORRECT: "Correct", INDETERMINATE: "Ungraded"}[verdict] || "Wrong");
+
+/**
+ * A teammate's submission with the verdict it has by now. The hint keeps the one from when it was
+ * sent; a judge's later one is in the AVS session, as long as that is still the current one.
+ */
+export const withCurrentResult = (hint, session) => {
+    if (!hint.result || !session || hint.session !== session.code) return hint;
+    const scene = session.scenes?.find((s) => s.scene_id === hint.scene_id);
+    const now = scene?.submissions?.find((s) => s.user === hint.user)?.status;
+    return now ? {...hint, result: now} : hint;
+};
 
 /** "Anna: have a look at 00191 · 00:12.40", or for a submission "Anna Submitted: 00191 Result: Correct" */
 export const hintLine = (hint) => {

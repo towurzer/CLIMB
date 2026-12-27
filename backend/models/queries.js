@@ -251,7 +251,7 @@ module.exports = {
         const offset = usePagination ? (page - 1) * perPage : null;
 
         const clipsSql = `
-            SELECT v.video_id, v.recording_id, v.fps, v.duration_ms, t.offset_ms
+            SELECT v.video_id, v.recording_id, v.collection, v.fps, v.duration_ms, t.offset_ms
             FROM videos v
                      JOIN video_timeline t USING (video_id)
             WHERE v.recording_id = (SELECT recording_id FROM videos WHERE video_id = $1)
@@ -362,6 +362,7 @@ module.exports = {
         return {
             total: countRes.rows[0].total || 0,
             recording_id: clipRows[0]?.recording_id ?? videoId,
+            collection: clipRows[0]?.collection ?? null,
             fps: requested.fps,
             duration_sec: requested.duration_sec,
             video_url: media.videoUrl(videoId),

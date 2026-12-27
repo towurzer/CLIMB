@@ -19,13 +19,15 @@ import AvsSessionBar from "./components/AvsSessionBar";
 import DresLoginModal from "./components/DresLoginModal";
 import DresTaskBar from "./components/DresTaskBar";
 import {useDresTask} from "./useDresTask";
+import {useLateVerdicts} from "./useLateVerdicts";
 import TeamLoginModal from "./components/TeamLoginModal";
 import TeamInbox from "./components/TeamInbox";
 import HintToast from "./components/HintToast";
 import SendHint from "./components/SendHint";
 import {useTeam} from "./useTeam";
 import BackendStatusDot from "./components/BackendStatusDot";
-import {describeDresResult, describeDresError, sameKeyframe} from "./dresSubmission";
+import {describeDresResult, describeDresError, describeLateVerdict, sameKeyframe} from "./dresSubmission";
+import {withCurrentResult} from "./hints";
 import {avsHolds, avsViewOf, EMPTY_AVS_VIEW, isHidden, marksFor, NO_MARKS, withMySubmission} from "./avsView";
 import {sceneKey} from "./sceneKey";
 import {formatTimecode, parseTimecode, snapMsToFrame, keyframeMs} from "./timecode";
@@ -732,10 +734,13 @@ function App() {
     }, [team, applyAvsSession]);
 
     // A teammate's submission only pops up while it is something to act on: in this AVS session, in
-    // highlight mode, and not submitted by me yet. It is in the inbox either way.
-    const {incoming, dismissIncoming} = teamApi;
+    // highlight mode, not rejected by a judge since, and not submitted by me yet. It is in the inbox
+    // either way.
+    const {dismissIncoming} = teamApi;
+    const incoming = useMemo(
+        () => teamApi.incoming.map((hint) => withCurrentResult(hint, team?.session)), [teamApi.incoming, team]);
     const wantsPopup = useCallback((hint) => !hint.result || (
-        isAvs && avsViewMode === "highlight" && hint.session === team?.session?.code
+        isAvs && avsViewMode === "highlight" && hint.session === team?.session?.code && avsHolds(hint.result)
         && !avsView.myVideos.has(hint.video_id)
     ), [isAvs, avsViewMode, team, avsView]);
     const popups = incoming.filter(wantsPopup);
@@ -895,6 +900,7 @@ function App() {
                 ? describeDresResult(data)
                 : describeDresError(data, "DRES Submission failed");
             entry.delivered = res.ok;
+            entry.verdict_id = data.verdict_id;
             // AVS: a correct / awaiting-verdict submission is hidden from my results
             // (poll confirms). Mark it locally now, but KEEP it selected so
             // the preview and filmstrip stay put and show a persistent "submitted"
@@ -938,12 +944,37 @@ function App() {
     };
 
     //  VQA submit callback, mode is "media" (text + shot) or "text" (text only)
-    const handleVqaSubmitted = useCallback((answer, status, mode) => {
+    const handleVqaSubmitted = useCallback((answer, status, mode, verdictId) => {
         setSubmissions((prev) => [
-            {type: "vqa", text_answer: answer, time: timeNow(), status, mode},
+            {type: "vqa", text_answer: answer, time: timeNow(), status, mode, verdict_id: verdictId},
             ...prev,
         ]);
     }, []);
+
+    // A judge decided on a submission after it was sent. In AVS the session poll shows a rejected video
+    // again. A message only for what changes something: a rejection, or the answer to a question.
+    useLateVerdicts(API_URL, submissions, (sub, verdict) => {
+        const late = verdict && describeLateVerdict(verdict);
+        setSubmissions((prev) => prev.map((other) => (other.verdict_id === sub.verdict_id
+            ? {...other, verdict_id: null, status: late ? late.state : other.status}
+            : other)));
+        if (!late) return;
+        if (sub.type === "segment" && submitStatus === "pending" && sameKeyframe(selectedRef.current, sub)) {
+            setSubmitStatus(late.state);
+            setSubmitMessage(late.message);
+        }
+        if (late.state === "error" || sub.type === "vqa") {
+            const what = sub.type === "vqa" ? `"${sub.text_answer}"` : sub.video_id;
+            setSnackbar({visible: true, message: `Judged by now: ${what} is ${verdict}`,
+                type: late.state === "error" ? "error" : "info", raw: null});
+            setTimeout(() => setSnackbar((s) => ({...s, visible: false})), 7000);
+        }
+    });
+
+    // DRES never says which dataset a task is from, this goes by its name. So it warns, and never blocks.
+    const datasetWarning = dresTask?.dataset && recording.collection && recording.collection !== dresTask.dataset
+        ? `This video is from ${recording.collection}, the running task looks like ${dresTask.dataset}`
+        : null;
 
     // Select result
     const handleSelect = useCallback((result) => {
@@ -1495,7 +1526,9 @@ function App() {
                         {team ? `Team · ${team.name}` : "Join Team"}
                     </button>
                     {team && (
-                        <TeamInbox key={team.name} teamName={team.name} hints={(team.hints || []).filter((hint) => !hint.result || hint.user !== team.user)} onOpen={openHint}/>
+                        <TeamInbox key={team.name} teamName={team.name} onOpen={openHint}
+                                   hints={(team.hints || []).filter((hint) => !hint.result || hint.user !== team.user)
+                                       .map((hint) => withCurrentResult(hint, team.session))}/>
                     )}
                     <BackendStatusDot apiUrl={API_URL}/>
                 </div>
@@ -1706,6 +1739,9 @@ function App() {
                                 {isDuplicate && (
                                     <div className="duplicate-warning">Already submitted this shot!</div>
                                 )}
+                                {confirmSubmit && datasetWarning && (
+                                    <div className="duplicate-warning">{datasetWarning}</div>
+                                )}
                                 {/* double verification, that we actually want to submit that */}
                                 {selectedSubmitted ? (
                                     <button className="submit-btn success" disabled>
@@ -1776,6 +1812,7 @@ function App() {
                         startTimeMs={submitStartMs}
                         endTimeMs={submitEndMs}
                         onSubmitted={handleVqaSubmitted}
+                        datasetWarning={datasetWarning}
                     />
                     <SubmissionLog submissions={submissions}/>
                 </div>

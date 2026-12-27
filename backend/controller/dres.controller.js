@@ -3,11 +3,13 @@ const avsClient = require('../avsSessionClient');
 const avsView = require('../avsView');
 const teamClient = require('../teamClient');
 const dresTask = require('../dresTask');
+const dresVerdicts = require('../dresVerdicts');
 
 let dresState = {
     connected: false,
     dres_url: "https://vbs.videobrowsing.org",
     sessionId: null,
+    userId: null,
     evaluationId: null,
     evaluationName: null
 };
@@ -82,28 +84,28 @@ const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record 
             params: {session: dresState.sessionId}
         });
 
+        // Without a verdict DRES has not judged it yet
+        const status = response.data?.submission || "INDETERMINATE";
+        const scene = record && {
+            scene_id: record.scene_id,
+            video_id: record.video_id,
+            start_frame: record.start_frame,
+            end_frame: record.end_frame,
+            // The team login's username; without one the record falls back to CLIMB_USER
+            user: teamClient.currentUser()
+        };
+
         // The DRES answer is what scores; recording the delivered scene into the AVS session is a
         // best-effort overlay that must never block or alter this response. Deliberately not
         // awaited: the recording may now travel to a remote session service, and the operator gets
         // their verdict back immediately instead of waiting on it. It cannot reject.
         if (record) {
-            // Without a verdict DRES has not judged it yet
-            const status = response.data?.submission || "INDETERMINATE";
-
             // The team hears about a video once, from whoever submitted it first. Asked before
             // recording, which puts this submission into the session.
             const tellTeam = avsClient.holdsVideo(status)
                 && !avsView.isVideoHeld(record.avs_session, record.video_id);
 
-            avsClient.record(record.avs_session, {
-                scene_id: record.scene_id,
-                video_id: record.video_id,
-                start_frame: record.start_frame,
-                end_frame: record.end_frame,
-                // The team login's username; without one the record falls back to CLIMB_USER
-                user: teamClient.currentUser(),
-                status
-            }).then(() => tellTeam && teamClient.sendHint({
+            avsClient.record(record.avs_session, {...scene, status}).then(() => tellTeam && teamClient.sendHint({
                 video_id: record.video_id,
                 scene_id: record.scene_id,
                 keyframe_id: record.keyframe_id,
@@ -111,11 +113,19 @@ const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record 
             })).catch((err) => console.error("AVS record failed (non-fatal):", err.message));
         }
 
+        // A judge's verdict comes later. It goes into the session too, so a video that turns out
+        // wrong is shown again.
+        const verdictId = dresVerdicts.isFinal(status) ? null : dresVerdicts.waitFor(response, {
+            video_id: answer.mediaItemName || null,
+            onVerdict: scene && ((verdict) => avsClient.record(record.avs_session, {...scene, status: verdict}))
+        });
+
         return res.status(200).json({
             status: response.status === 202 ? "pending" : "success",
             dres_status: response.status,
             status_summary: summarizeDresStatus(response.status),
             verdict: response.data?.submission || null,
+            verdict_id: verdictId,
             message: successMessage,
             dres_response: response.data
         });
@@ -151,6 +161,7 @@ exports.connectDres = async (req, res) => {
         });
 
         dresState.sessionId = loginRes.data.sessionId;
+        dresState.userId = loginRes.data.id || null;
 
         // Active Sessions
         const evalRes = await axios.get(`${dresState.dres_url}/api/v2/client/evaluation/list`, {
@@ -172,6 +183,7 @@ exports.connectDres = async (req, res) => {
             console.log(`${requestedName} not found. Defaulting to: ${dresState.evaluationName}`);
             // return with info that we defaulted
             dresState.connected = true;
+            dresVerdicts.useLogin(dresState);
 
             return res.status(200).json({
                 status: "success",
@@ -186,6 +198,7 @@ exports.connectDres = async (req, res) => {
         }
 
         dresState.connected = true;
+        dresVerdicts.useLogin(dresState);
 
         res.status(200).json({
             status: "success",
@@ -220,6 +233,9 @@ exports.dresStatus = async (req, res) => {
         dres_url: dresState.dres_url
     });
 };
+
+/** What came of the submissions DRES had not judged yet, by the `verdict_id` they were answered with. */
+exports.laterVerdicts = (req, res) => res.status(200).json(dresVerdicts.state());
 
 // CLIMB_HOLD_BACK_TASK_TEXT=1 keeps back the texts whose time has not come. Without it every text DRES
 // has sent is shown.

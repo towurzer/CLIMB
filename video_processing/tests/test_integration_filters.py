@@ -95,6 +95,7 @@ def test_a_clips_filmstrip_is_its_whole_recording(backend, corpus, db):
     status, body = get_json(f"{backend}/climb/videos/{clips[-1]}/scenes")
     assert status == 200, body
     assert body["recording_id"] == recording
+    assert body["collection"] == "MVK"
     assert [c["video_id"] for c in body["clips"]] == clips
     offsets = [c["recording_offset_ms"] for c in body["clips"]]
     assert offsets[0] == 0 and offsets == sorted(offsets)

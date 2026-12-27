@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Video Retrieval API",
-    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.\n\nv2.6.0: GET /climb/search/moments/{video_id} answers where in one video a query fits best. `by_video=1` on a search of a small collection answers with one result per video. A search says in `unread` what a model left out of a text that was too long for it, and each clip of a recording names its `twins`, the same file under another id.",
-    "version": "2.6.0"
+    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.\n\nv2.6.0: GET /climb/search/moments/{video_id} answers where in one video a query fits best. `by_video=1` on a search of a small collection answers with one result per video. A search says in `unread` what a model left out of a text that was too long for it, and each clip of a recording names its `twins`, the same file under another id.\n\nv2.7.0: GET /climb/dres/verdicts answers what became of submissions DRES had not judged when it took them, by the `verdict_id` of the submission's answer. The scenes of a video name its `collection`.",
+    "version": "2.7.0"
   },
   "servers": [
     {
@@ -684,6 +684,50 @@
         }
       }
     },
+    "/climb/dres/verdicts": {
+      "get": {
+        "summary": "Verdicts that came after the submission",
+        "description": "DRES takes a submission without a verdict (INDETERMINATE) while a judge still has to look. The backend then asks DRES for it, and only for this login's own submissions. An id that is in neither list will not get a verdict any more: the next task has started, or this DRES does not show participants their submissions.",
+        "operationId": "laterVerdicts",
+        "responses": {
+          "200": {
+            "description": "What is known so far",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "waiting",
+                    "verdicts"
+                  ],
+                  "properties": {
+                    "waiting": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The `verdict_id`s still without a verdict"
+                    },
+                    "verdicts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "enum": [
+                          "CORRECT",
+                          "WRONG",
+                          "UNDECIDABLE"
+                        ]
+                      },
+                      "description": "`verdict_id` -> the verdict"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/climb/avs/session": {
       "post": {
         "summary": "Create a new collaborative AVS session",
@@ -917,6 +961,11 @@
                     "recording_id": {
                       "type": "string",
                       "description": "The recording the video belongs to; the video_id itself unless it is an MVK clip"
+                    },
+                    "collection": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "V3C, MVK or LHE; null for a video that is not there"
                     },
                     "clips": {
                       "type": "array",
@@ -1806,6 +1855,11 @@
               null
             ],
             "description": "The verdict reported by DRES, null while no verdict is available"
+          },
+          "verdict_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Where GET /climb/dres/verdicts will have the verdict once it is there. null when DRES has judged already, or will not tell."
           },
           "message": {
             "type": "string"

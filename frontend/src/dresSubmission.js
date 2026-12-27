@@ -1,5 +1,14 @@
 const joinParts = (parts) => parts.filter(Boolean).join(" · ");
 
+const stateOf = (verdict) => {
+    if (verdict === "CORRECT") return "success";
+    return verdict === "INDETERMINATE" ? "pending" : "error";
+};
+
+// A judge's verdict on a submission that was INDETERMINATE when it was sent
+export const describeLateVerdict = (verdict) =>
+    ({state: stateOf(verdict), message: {headline: verdict, info: "Judged after submitting"}});
+
 // Turns a successful backend response into a box state and its message: the verdict as the headline,
 // the rest as info. Without a verdict the plain language summary takes the headline.
 export function describeDresResult(data) {
@@ -9,11 +18,9 @@ export function describeDresResult(data) {
     const detail = data.dres_response?.description || data.message || "";
 
     let state;
-    if (verdict === "CORRECT") {
-        state = "success";
-    } else if (verdict === "WRONG" || verdict === "UNDECIDABLE") {
-        state = "error";
-    } else if (verdict === "INDETERMINATE" || code === 202) {
+    if (verdict) {
+        state = stateOf(verdict);
+    } else if (code === 202) {
         state = "pending";
     } else {
         // graded without a verdict field - trust the status code

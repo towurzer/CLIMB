@@ -1,8 +1,8 @@
 /**
  * A mock DRES v2 server, for developing and testing submission without a live competition.
  *
- * It implements only what `controller/dres.controller.js` actually calls -- login, the client
- * evaluation list, currentTask, and submit -- but it implements them strictly: a wrong session is
+ * It implements only what `controller/dres.controller.js` and `dresVerdicts.js` actually call --
+ * login, the client evaluation list, currentTask, submit, and the list of submissions -- but it implements them strictly: a wrong session is
  * a 401, an unknown evaluation is a 404, and a submission that omits `mediaItemCollectionName`
  * while naming a media item is a 400.
  *
@@ -15,6 +15,8 @@
  *   POST /mock/verdict     {verdict, httpStatus}  what the next submissions answer
  *   POST /mock/task        {name, collectionName, ...} swap the current task
  *   GET  /mock/submissions                       everything received, newest last
+ *   POST /mock/judge       {video_id, verdict}    a judge decides on everything sent for that video
+ *   POST /mock/viewing     {allowed}              whether participants may list the submissions
  *   POST /mock/reset                             back to defaults, submissions cleared
  */
 
@@ -27,7 +29,8 @@ const PORT = process.env.MOCK_DRES_PORT || 8080;
 const REQUIRE_COLLECTION = process.env.MOCK_REQUIRE_COLLECTION !== '0';
 const EVALUATION_NAME = process.env.MOCK_EVALUATION_NAME || 'IVADL26';
 
-const USERS = {admin: 'password'};
+// `rival` is on another team
+const USERS = {admin: 'password', rival: 'password'};
 const DEFAULTS = {
     verdict: 'CORRECT',
     httpStatus: 200,
@@ -46,7 +49,8 @@ const DEFAULTS = {
     elapsed: 0,
     hints: [],
     // DRES locks a running task's hint for participants; hintLocked makes the mock do the same.
-    hintLocked: false
+    hintLocked: false,
+    viewingAllowed: true
 };
 
 let sessions = new Map();
@@ -198,7 +202,10 @@ app.post('/api/v2/submit/:evaluationId', (req, res) => {
 
     const verdict = state.verdict;
     const httpStatus = state.httpStatus;
-    submissions.push({at: Date.now(), evaluationId, answer, shape, accepted: true, verdict});
+    submissions.push({
+        at: Date.now(), evaluationId, answer, shape, accepted: true, verdict,
+        username: sessions.get(req.query.session).username, taskId: state.task.id
+    });
     log(`submit ok  ${JSON.stringify(answer)} -> ${verdict} (${httpStatus})`);
 
     res.status(httpStatus).json({
@@ -208,7 +215,56 @@ app.post('/api/v2/submit/:evaluationId', (req, res) => {
     });
 });
 
+// Everybody's submissions to the current task, each with its verdict as it is now
+const submissionList = (req, res) => {
+    if (!requireSession(req, res)) return;
+    const {evaluationId, timestamp = 0} = req.params;
+    if (!EVALUATIONS.some(e => e.id === evaluationId)) {
+        return res.status(404).json({status: false, description: 'No such evaluation'});
+    }
+    if (!state.viewingAllowed) return res.status(403).json({status: false, description: 'Access denied.'});
+    res.status(200).json(submissions
+        .filter((s) => s.accepted && s.evaluationId === evaluationId && s.taskId === state.task.id
+            && s.at >= Number(timestamp))
+        .map((s, i) => ({
+            submissionId: `submission-${i}`,
+            teamId: `team-${s.username}`,
+            teamName: s.username,
+            memberId: `user-${s.username}`,
+            memberName: s.username,
+            timestamp: s.at,
+            answers: [{
+                id: `set-${i}`,
+                status: s.verdict,
+                taskId: state.task.id,
+                answers: [{
+                    type: s.answer.mediaItemName ? 'TEMPORAL' : 'TEXT',
+                    item: s.answer.mediaItemName ? {name: s.answer.mediaItemName} : null,
+                    text: s.answer.text || null,
+                    start: s.answer.start ?? null,
+                    end: s.answer.end ?? null
+                }]
+            }]
+        })));
+};
+app.get('/api/v2/evaluation/:evaluationId/submission/list', submissionList);
+app.get('/api/v2/evaluation/:evaluationId/submission/list/after/:timestamp', submissionList);
+
 // test hooks
+
+app.post('/mock/judge', (req, res) => {
+    const {video_id, verdict, username} = req.body || {};
+    const judged = submissions.filter((s) => s.accepted && s.verdict === 'INDETERMINATE'
+        && (s.answer.mediaItemName ?? null) === (video_id ?? null) && (!username || s.username === username));
+    judged.forEach((s) => { s.verdict = verdict; });
+    log(`judged ${video_id || 'the text answers'}: ${verdict} (${judged.length})`);
+    res.status(200).json({judged: judged.length});
+});
+
+app.post('/mock/viewing', (req, res) => {
+    state.viewingAllowed = Boolean(req.body?.allowed);
+    res.status(200).json({allowed: state.viewingAllowed});
+});
 
 app.post('/mock/verdict', (req, res) => {
     const {verdict, httpStatus} = req.body || {};

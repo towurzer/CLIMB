@@ -24,7 +24,7 @@ const orderConfirmRow = (mode, [confirmButton, cancelButton]) =>
 
 // startTimeMs/endTimeMs come from the keyframe time fields above the submit button,
 // so a media submission carries exactly the time the user sees there (null while it does not parse)
-function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}) {
+function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted, datasetWarning}) {
     const [answer, setAnswer] = useState("");
     const [confirmMode, setConfirmMode] = useState(null);
     const [vqaStatus, setVqaStatus] = useState(null);
@@ -108,7 +108,7 @@ function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}
                 : describeDresError(data, "DRES VQA Submission failed");
 
             show(state, message);
-            if (onSubmitted) onSubmitted(submitText, state, mode);
+            if (onSubmitted) onSubmitted(submitText, state, mode, data.verdict_id);
         } catch (err) {
             console.error("VQA submit failed:", err);
             const {state, message} = describeDresError(
@@ -170,6 +170,11 @@ function VqaAnswer({apiUrl, selectedResult, startTimeMs, endTimeMs, onSubmitted}
                     disabled={vqaStatus === "submitting"}
                 />
             </div>
+
+            {/* text only names no video */}
+            {confirmMode === "media" && datasetWarning && (
+                <div className="duplicate-warning">{datasetWarning}</div>
+            )}
 
             {/* Submit to DRES */}
             {!confirmMode ? (

@@ -192,7 +192,9 @@ If you click on a card it opens up a sidebar, from top to bottom:
   step to the clips before and after it in the same dive
 - the time that gets submitted, From and To, filled in from the keyframe. Type over it if you know better
   (`(h:)mm:ss.cc`); a time it cannot read greys out the submit button rather than sending rubbish
-- "Submit to DRES", which asks "Yes, submit!" before anything goes out
+- "Submit to DRES", which asks "Yes, submit!" before anything goes out. If the video is from another dataset than the
+  running task, it says so right there. It only warns and never stops you, since it guesses the task's dataset from its
+  name
 - "Exclude video from search", the same as ✕ on the card. "Find similar" forgets your query and looks for keyframes that
   look like this one
 - "Best moments in this video": the keyframes of this video (for MVK, of the dive) that fit your search best, best
@@ -265,7 +267,9 @@ have the text, so expect less. Clicking at random got nowhere, as in life.
 Every submission shows a result box above the submit button: the verdict on the first line, e.g. CORRECT, and under
 "Info:" the rest of what DRES said (status code, a plain language summary, its own text). Green means a correct verdict,
 red a wrong or rejected one, and amber (202, Accepted - awaiting verdict) means DRES took the submission but hasn't
-judged it yet. Come back to that keyframe later and the box is replaced by "Already submitted this shot!".
+judged it yet. CLIMB then keeps asking, and within about 15 seconds of the judge making up their mind the box and the
+submission log turn green or red. Come back to that keyframe later and the box is replaced by "Already submitted this
+shot!".
 Already clicked on to the next keyframe while DRES is still thinking? Fine, the answer goes to the submission log and
 leaves the keyframe you are on alone. It used to land there and claim that one was submitted, which at a slow DRES is
 a good way to skip the right answer.
@@ -291,7 +295,9 @@ it just waits half a second to see if a second one is coming.
 Every submission shows a result box above the submit button: the verdict on the first line, e.g. CORRECT, and under
 "Info:" the rest of what DRES said (status code, a plain language summary, its own text). Green means a correct verdict,
 red a wrong or rejected one, and amber (202, Accepted - awaiting verdict) means DRES took the submission but hasn't
-judged it yet. Come back to that keyframe later and the box is replaced by "Already submitted this shot!".
+judged it yet. CLIMB then keeps asking, and within about 15 seconds of the judge making up their mind the box and the
+submission log turn green or red. Come back to that keyframe later and the box is replaced by "Already submitted this
+shot!".
 Already clicked on to the next keyframe while DRES is still thinking? Fine, the answer goes to the submission log and
 leaves the keyframe you are on alone. It used to land there and claim that one was submitted, which at a slow DRES is
 a good way to skip the right answer.
@@ -333,8 +339,9 @@ which only changes your own view (and is remembered by your browser):
   its video is dimmed and marked "covered". No popups, the inbox still gets them.
 
 Both count everything DRES did not reject, so Correct and Ungraded (it took the submission but has not judged it yet). A
-wrong one changes nothing. CLIMB only knows the verdict it got when submitting, if a judge decides later it stays
-"Ungraded". For MVK only the submitted clip counts, not the whole dive. CLIMB tells you and your teammates apart by the
+wrong one changes nothing. If a judge calls an ungraded one wrong later, a message says so, the video comes back into
+everybody's results and a teammate's popup for it disappears. The next task ends the waiting: DRES only tells about the
+current one, so whatever is "Ungraded" by then stays that way. For MVK only the submitted clip counts, not the whole dive. CLIMB tells you and your teammates apart by the
 username from Join Team, so don't all call yourselves "admin".
 
 Sessions are deleted after 2 hours of inactivity, which is meant to comfortably outlive a task block rather than punish
@@ -411,6 +418,7 @@ backend/
     mock-dres-server.js     # a fake DRES to test submissions against (port 8080)
     avsSessionClient.js     # talks to the AVS session service, and mirrors it so search never waits
     avsView.js              # a session as one operator sees it: my submissions, my teammates'
+    dresVerdicts.js         # asks DRES what the judges made of a submission it took without a verdict
     teamClient.js           # this stack's team membership, held like the DRES login
     serviceUrls.js          # resolves the backend / search engine / avs service base urls from env
     datasets.js             # finds a source video to play, from datasets.json
@@ -449,6 +457,7 @@ frontend/
         App.css             # Styles
         main.jsx            # React entry point
         dresSubmission.js   # formatting of DRES submission results
+        useLateVerdicts.js  # verdicts that come after the submission, for the log and the result box
         timecode.js         # timecode <-> ms <-> frame conversion
         sceneKey.js         # one canonical scene identity for grid, browser and AVS
         avsView.js          # what to hide, dim and highlight, in highlight and in hide mode
@@ -1753,7 +1762,7 @@ node backend/mock-dres-server.js     # port 8080, evaluation IVADL26 (MOCK_EVALU
 ```
 
 It implements the v2 client API CLIMB actually calls , login, `evaluation/list`, `evaluation/currentTask`,
-`submit/{evaluationId}` , and is deliberately strict in the same places DRES is: unknown session → 401, unknown
+`submit/{evaluationId}`, `submission/list`, and is deliberately strict in the same places DRES is: unknown session → 401, unknown
 evaluation → 404, and **a submission naming a `mediaItemName` without a `mediaItemCollectionName` → 400**, which is
 the rule the whole thing exists to catch. It also warns if an answer set ever carries more than one answer, because
 DRES grades only the first one and silently ignores the rest.
@@ -1761,7 +1770,14 @@ DRES grades only the first one and silently ignores the rest.
 Test hooks live under `/mock/*`: `POST /mock/verdict` sets what the next submission comes back as, `POST /mock/task`
 sets the current task (with `hints` and `elapsed`, the seconds it has been running, for the task bar), `GET /mock/submissions` shows everything received (with a recorded `shape` per submission, so
 the "N separate POSTs, one answer each" rule that AVS depends on is actually assertable), and `POST /mock/reset`
-clears it all again.
+clears it all again. For the judge who takes their time: set the verdict to `INDETERMINATE`, submit, and later
+`POST /mock/judge` with `{"video_id": "00191", "verdict": "WRONG"}`. A second login, `rival` / `password`, is another
+team.
+
+That one exists for a reason. The only place DRES has a later verdict is the list of everybody's submissions, and in AVS
+that includes the other teams' videos and whether they were right. We are here to search, not to peek, so
+`dresVerdicts.js` keeps your own submissions and drops the rest before anything else sees, logs or stores it, and it only
+asks while one of yours is waiting (every 10 seconds, `DRES_VERDICT_POLL_MS`).
 
 ##### 2.6 AVS collaboration across machines
 

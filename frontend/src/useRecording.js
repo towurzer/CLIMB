@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react";
 
-const EMPTY = {recordingId: null, clips: [], scenes: [], loading: false};
+const EMPTY = {recordingId: null, collection: null, clips: [], scenes: [], loading: false};
 
 /**
  * Every scene of the recording a video belongs to, for the filmstrip and the clip buttons.
@@ -28,6 +28,7 @@ export function useRecording(videoId, apiUrl) {
                 if (cancelled) return;
                 setRecording({
                     recordingId: data.recording_id ?? videoId,
+                    collection: data.collection ?? null,
                     clips: data.clips || [],
                     scenes: data.scenes || [],
                     loading: false,

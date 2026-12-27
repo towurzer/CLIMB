@@ -34,7 +34,7 @@ exports.getVideoScenes = async (req, res) => {
         ? Math.min(Math.max(parseInt(req.query.per_page || '60', 10), 1), 200)
         : null;
 
-    const {total, recording_id, scenes, clips, fps, duration_sec, video_url} =
+    const {total, recording_id, collection, scenes, clips, fps, duration_sec, video_url} =
         await queries.getVideoScenes(video_id, page, perPage);
-    res.status(200).json({video_id, recording_id, scenes, clips, total, fps, duration_sec, video_url});
+    res.status(200).json({video_id, recording_id, collection, scenes, clips, total, fps, duration_sec, video_url});
 };

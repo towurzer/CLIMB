@@ -460,3 +460,111 @@ def test_dataset_and_type_come_from_the_names(connected, backend, dres, name, gr
 
 def test_no_task_between_tasks(connected, backend, dres):
     assert running_task(backend, dres, status="ENDED") is None
+
+
+# --- verdicts that come after the submission ----------------------------------------------------
+
+@pytest.fixture
+def judged(dres):
+    """A connected backend that asks for later verdicts often, on a DRES whose answers have to wait."""
+    post_json(f"{dres}/mock/reset", {})
+    post_json(f"{dres}/mock/verdict", {"verdict": "INDETERMINATE", "httpStatus": 202})
+    with spawn_backend(free_port(), AVS_SESSION_SERVICE_URL="", DRES_VERDICT_POLL_MS=150) as backend:
+        status, body = post_json(f"{backend}/climb/dres/connect", {
+            "username": USERNAME, "password": PASSWORD, "dres_url": dres, "dres_name": "IVADL26"})
+        assert status == 200, body
+        yield backend
+    post_json(f"{dres}/mock/reset", {})
+
+
+def later(backend):
+    return get_json(f"{backend}/climb/dres/verdicts")[1]
+
+
+def wait_until(condition, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def submit_as_rival(dres, video_id):
+    """Another team's submission, straight to DRES."""
+    _, login = post_json(f"{dres}/api/v2/login", {"username": "rival", "password": "password"})
+    status, _ = post_json(f"{dres}/api/v2/submit/eval-ivadl26?session={login['sessionId']}", {
+        "answerSets": [{"answers": [{"mediaItemName": video_id, "mediaItemCollectionName": "IVADL",
+                                     "start": 1000, "end": 4000}]}]})
+    assert status in (200, 202)
+
+
+@pytest.mark.parametrize("verdict, covered", [("CORRECT", ["00043"]), ("WRONG", []), ("UNDECIDABLE", [])])
+def test_a_judges_verdict_reaches_the_submission_and_the_session(judged, dres, verdict, covered):
+    _, session = post_json(f"{judged}/climb/avs/session", {"name": "pytest"})
+    _, sent = submit_kis(judged, avs_session=session["code"], scene_id=77)
+    assert sent["verdict"] == "INDETERMINATE"
+    assert later(judged) == {"waiting": [sent["verdict_id"]], "verdicts": {}}
+
+    def scenes():
+        return get_json(f"{judged}/climb/avs/session/{session['code']}")[1]
+    assert scenes()["coveredVideos"] == ["00043"]
+
+    post_json(f"{dres}/mock/judge", {"video_id": "00043", "verdict": verdict})
+    assert wait_until(lambda: later(judged)["verdicts"] == {sent["verdict_id"]: verdict})
+    assert later(judged)["waiting"] == []
+    assert scenes()["coveredVideos"] == covered
+    assert [s["status"] for s in scenes()["scenes"]] == [verdict]
+
+
+def test_another_teams_verdict_is_not_taken_for_ours(judged, dres):
+    """DRES lists every team's submissions. Theirs must neither count here nor come out anywhere."""
+    submit_as_rival(dres, "00043")
+    _, sent = submit_kis(judged)
+    submit_as_rival(dres, "00043")
+    post_json(f"{dres}/mock/judge", {"video_id": "00043", "verdict": "CORRECT", "username": "rival"})
+    time.sleep(1)
+    assert later(judged) == {"waiting": [sent["verdict_id"]], "verdicts": {}}
+
+    post_json(f"{dres}/mock/judge", {"video_id": "00043", "verdict": "WRONG", "username": USERNAME})
+    assert wait_until(lambda: later(judged)["verdicts"] == {sent["verdict_id"]: "WRONG"})
+
+
+def test_two_submissions_get_their_own_verdicts(judged, dres):
+    _, one = submit_kis(judged, "00043")
+    _, two = submit_kis(judged, "00044")
+    post_json(f"{dres}/mock/judge", {"video_id": "00044", "verdict": "CORRECT"})
+    assert wait_until(lambda: later(judged)["verdicts"] == {two["verdict_id"]: "CORRECT"})
+    assert later(judged)["waiting"] == [one["verdict_id"]]
+    post_json(f"{dres}/mock/judge", {"video_id": "00043", "verdict": "WRONG"})
+    assert wait_until(lambda: later(judged)["verdicts"] == {
+        one["verdict_id"]: "WRONG", two["verdict_id"]: "CORRECT"})
+
+
+def test_a_text_answer_is_judged_later_too(judged, dres):
+    _, sent = post_json(f"{judged}/climb/dres/submit/vqa/text", {"text_answer": "seven"})
+    post_json(f"{dres}/mock/judge", {"verdict": "CORRECT"})
+    assert wait_until(lambda: later(judged)["verdicts"] == {sent["verdict_id"]: "CORRECT"})
+
+
+def test_an_immediate_verdict_waits_for_nothing(judged, dres):
+    post_json(f"{dres}/mock/verdict", {"verdict": "WRONG", "httpStatus": 200})
+    _, sent = submit_kis(judged)
+    assert sent["verdict_id"] is None
+    assert later(judged) == {"waiting": [], "verdicts": {}}
+
+
+def test_a_dres_that_shows_no_submissions_is_asked_once(judged, dres):
+    post_json(f"{dres}/mock/viewing", {"allowed": False})
+    status, sent = submit_kis(judged)
+    assert status == 200 and sent["verdict_id"]
+    assert wait_until(lambda: later(judged)["waiting"] == [])
+    assert submit_kis(judged)[1]["verdict_id"] is None
+
+
+def test_the_next_task_ends_the_waiting(judged, dres):
+    submit_kis(judged)
+    time.sleep(0.5)
+    assert later(judged)["waiting"]
+    post_json(f"{dres}/mock/task", {"id": "task-002"})
+    assert wait_until(lambda: later(judged) == {"waiting": [], "verdicts": {}})
