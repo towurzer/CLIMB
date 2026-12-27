@@ -506,6 +506,7 @@ video_processing/
         015_peskavlp_whole_frame.sql   # PeskaVLP on the whole frame instead of its centre crop
         016_tag_functions_schema_qualified.sql # so a dump restores
         017_transcript_segment_unique.sql      # one segment per time range of a video
+        018_ann_centre.sql                     # the average vector that caption and transcript codes are taken from
     src/
         config.py              # Settings
         custom_logger.py       # Logging utilities
@@ -1296,12 +1297,15 @@ milliseconds instead of "go get a coffee" run
 python main.py index build
 ```
 
-This builds the HNSW vector indexes , one per model per vector table, so **three** families of them.
+This builds the HNSW vector indexes , one per model per vector table, so **three** families of them. Run it again after
+an update whenever `python main.py index status` says `outdated` or `missing` (the worker mentions it at startup too): it
+builds the new index next to the old one and swaps them at the end, so CLIMB keeps searching in the meantime.
 Three things worth knowing:
 
 - Do it **after** loading, not before. Maintaining an HNSW index while you shovel millions of rows into it is several
   times slower than building it once at the end.
-- Do it on a machine with some RAM to spare (we ask for 8GB of ```maintenance_work_mem```). Building the index and
+- Do it on a machine with some RAM to spare (we ask for 8GB of ```maintenance_work_mem```, `CLIMB_INDEX_BUILD_MEMORY=5GB`
+  is enough for all of V3C and kinder to a 16GB laptop). Building the index and
   *reading* the index are very different appetites , the plan is that whoever has the beefy machine builds it, and
   everybody else gets the finished database. Almost: a `pg_dump` carries the index definitions, not the indexes, so
   restoring one builds them again ("Run CLIMB for the first time" says how gently).
@@ -1343,18 +1347,32 @@ next to a running caption and ASR job and somebody else's transcodes, so treat t
 
 A fixed candidate count is a shrinking slice of a growing collection: 2000 was 5.6% of the course subset and is 0.15%
 of V3C1, and its recall went from 0.983 to 0.887 with it. Exact search went from 73 ms to 2.4 s, so "just search
-exhaustively" left the chat. How much of the loss is the quantization and how much the index is not measured yet.
+exhaustively" left the chat. Of the 6 points missing at 4000, 3 go to the quantization and 3 to the HNSW graph, which does
+not get to every corner of the collection. Building it more carefully (`ef_construction` 200 instead of pgvector's 64)
+brings back most of the graph's half for nothing but build time, so keyframes do that now.
 
 The default is 4000 because at V3C1 size it buys 5 points of recall over 2000 for ~80 ms, and a whole search takes
 about half a second anyway (442 ms at 1000 on a laptop CPU, 368 ms of which is encoding your query). The full V3C is
 about 3.5x V3C1 again, so these numbers will drift down further. More candidates only buy time.
 
 Captions and transcripts run the exact same oversample-then-rerank, which is the point of it living in one function.
-Captions share the knob, transcripts have their own candidate count (`ASR_SEGMENT_LIMIT`, 500 segments). Recall@20 was
-measured at 96.2% for captions and 98.8% for transcripts, next to the visual retriever's 95.6% at 1000 above. Do not
-read that as free: a fixed candidate count is a shrinking slice of a growing collection (the default 4000 is 28% of the
-subset's 14k captions, 0.3% of V3C1's 1.35M keyframes and 0.03% of 12.4M), so all of these drift down as it grows, and for captions and transcripts it is
-a real (small) step down from the exhaustive scan those two used to do. Being exact is easy when you are small.
+Captions share the knob, transcripts have their own candidate count (`ASR_SEGMENT_LIMIT`, 500 segments).
+
+They do get different bits. The text model thinks all sentences are basically the same sentence: the caption vectors
+huddle so closely around their average that 584 of the 1024 bits came out identical for over 90% of all 5.3 million
+captions. Asking those bits for "racetrack" found 0 of the 20 best captions. So for captions and transcripts the average
+is subtracted first, from the stored vectors and from your query, and the bits go back to having opinions:
+
+| recall@20 on the full collection   | plain bits | average subtracted |
+|------------------------------------|------------|--------------------|
+| captions, VBS task texts           | 0.80       | **0.99**           |
+| captions, single words             | 0.44       | **0.93**           |
+| transcripts, VBS task texts        | 0.53       | **0.97**           |
+
+Same size, same speed. Keyframes keep the plain bits, for them it makes things worse (0.90 -> 0.84): your words and the
+pictures do not share an average. The average is baked into the index and stored in `ann_centre`, `index build` writes
+both together. Do not edit that table by hand: a query that subtracts anything else no longer fits the index, and
+Postgres will quietly read all 5.3 million captions instead.
 
 It has to be a *binary quantized* index for these two as well, and not only for the 5x size saving. `embedding` is a
 dimensionless `halfvec` column so one column can carry every model, and an index on the typmod cast

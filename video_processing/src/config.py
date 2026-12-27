@@ -324,9 +324,14 @@ class Config:
     DB_SHM_SIZE: str = "8g"
 
     # --- Vector index ---
-    # m=16 / ef_construction=64 are pgvector's defaults and are adequate for binary vectors.
+    # m=16 / ef_construction=64 are pgvector's defaults. For keyframes that graph loses hits the codes
+    # still have: recall@20 at 4000 candidates on V3C1 0.951, 0.962 with 200, 0.968 for comparing every
+    # code. The index is as large and as fast, the build takes three times as long. Captions are at
+    # 0.992 of 0.996 with 64 (EXPERIMENTS.md, 2026-12-27). `index build` replaces an index built with
+    # other values than these.
     HNSW_M: int = 16
-    HNSW_EF_CONSTRUCTION: int = 64
+    HNSW_EF_CONSTRUCTION = {"keyframe_embedding": 200, "caption_embedding": 64,
+                            "transcript_embedding": 64}
     # How many candidates the ANN stage hands to the exact rerank. This is the recall/latency dial.
     # Measured over the 90 TRECVID AVS 2019-21 topics, mean recall@20 against exhaustive exact
     # search, median latency (EXPERIMENTS.md):
@@ -347,7 +352,8 @@ class Config:
     HNSW_MAX_SCAN_TUPLES: int = int(os.getenv("CLIMB_HNSW_MAX_SCAN_TUPLES") or 100_000)
 
     # --- Postgres tuning: build profile ---
-    PG_BUILD_MAINTENANCE_WORK_MEM: str = "8GB"
+    # A parallel build takes all of it at once, whatever the graph needs (5.3M vectors: under 5 GB).
+    PG_BUILD_MAINTENANCE_WORK_MEM: str = os.getenv("CLIMB_INDEX_BUILD_MEMORY") or "8GB"
     PG_BUILD_PARALLEL_WORKERS: int = 7
 
     # --- Postgres tuning: serve profile ---

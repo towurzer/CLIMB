@@ -677,8 +677,8 @@ def _ann_tables():
             ("transcript_embedding", ASR_ANN)]
 
 
-@pytest.mark.parametrize("table,ann_sql", _ann_tables(), ids=[t for t, _ in _ann_tables()])
-def test_the_ann_index_is_used(db, corpus, table, ann_sql):
+@pytest.mark.parametrize("table,ann", _ann_tables(), ids=[t for t, _ in _ann_tables()])
+def test_the_ann_index_is_used(db, corpus, table, ann):
     """
     The query has to be shaped exactly as the retriever shapes it: the vector as a bind parameter
     (a column reference silently loses the index) and model_id inline so the partial index
@@ -706,9 +706,9 @@ def test_the_ann_index_is_used(db, corpus, table, ann_sql):
 
         # model_id inlined, exactly as the retriever does it, so the WHERE of the partial index
         # can be matched; everything else stays a bind parameter.
-        sql = ann_sql.replace("%(model_id)s", str(model_id))
-        cur.execute("EXPLAIN " + sql,
-                    {"dims": dims, "query": vector, "oversample": 100})
+        sql, extra = ann.statement(cur, model_id)
+        cur.execute("EXPLAIN " + sql.replace("%(model_id)s", str(model_id)),
+                    {"dims": dims, "query": vector, "oversample": 100, **extra})
         plan = "\n".join(line for (line,) in cur.fetchall())
 
     if rows < MIN_ROWS_FOR_ANN and "Seq Scan" in plan:
@@ -862,7 +862,7 @@ def test_the_ann_path_agrees_with_exhaustive_search(db, corpus):
         # the comparison stays valid at any corpus size.
         with db.cursor() as cur:
             cur.execute("SET LOCAL hnsw.ef_search = 40")
-            cur.execute(VISUAL_ANN.replace("%(model_id)s", str(model_id)),
+            cur.execute(VISUAL_ANN.plain.replace("%(model_id)s", str(model_id)),
                         {"dims": dims, "query": vector, "oversample": Config().ANN_OVERSAMPLE})
             ids = [r[0] for r in cur.fetchall()]
             cur.execute(VISUAL_RERANK,

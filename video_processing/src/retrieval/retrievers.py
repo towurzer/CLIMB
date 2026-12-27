@@ -10,8 +10,10 @@ see _expand_to_keyframes().
 
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from config import Config
+from db.index_ops import CENTRED_CODE, PLAIN_CODE, ann_centre
 
 
 @dataclass(frozen=True)
@@ -86,10 +88,33 @@ ANN_SQL = """
     SELECT {key}
     FROM {table}
     WHERE model_id = %(model_id)s
-    ORDER BY binary_quantize(embedding::halfvec(%(dims)s))::bit(%(dims)s)
-          <~> binary_quantize(%(query)s::halfvec(%(dims)s))::bit(%(dims)s)
+    ORDER BY {stored} <~> {query}
     LIMIT %(oversample)s;
 """
+
+
+class Ann(NamedTuple):
+    """The ANN statement of one vector table, for plain and for centred codes (db/index_ops.py)."""
+    table: str
+    plain: str
+    centred: str
+
+    @classmethod
+    def over(cls, table, key):
+        def sql(code):
+            stored, query = (code.format(vector=vector, dims="%(dims)s", centre="%(centre)s")
+                             for vector in ("embedding", "%(query)s"))
+            return ANN_SQL.format(key=key, table=table, stored=stored, query=query)
+        return cls(table, sql(PLAIN_CODE), sql(CENTRED_CODE))
+
+    def statement(self, cur, model_id):
+        """
+        (sql, the parameters it needs beyond the query's own). Read per search, not kept: the
+        centre belongs to the index, and `index build` can replace both while a worker runs.
+        """
+        centre = ann_centre(cur, self.table, model_id)
+        return (self.plain, {}) if centre is None else (self.centred, {"centre": centre})
+
 
 # The trailing key is a tiebreak. Distances tie constantly, a top-2000 caption set had 888
 # distinct distances, and without it a parallel plan returns equals in whatever order it happened
@@ -127,11 +152,11 @@ EXACT_COLLECTION_SQL = """
     LIMIT %(limit)s;
 """
 
-VISUAL_ANN = ANN_SQL.format(table="keyframe_embedding", key="keyframe_id")
+VISUAL_ANN = Ann.over("keyframe_embedding", "keyframe_id")
 VISUAL_RERANK = RERANK_SQL.format(table="keyframe_embedding", key="keyframe_id")
-CAPTION_ANN = ANN_SQL.format(table="caption_embedding", key="keyframe_id")
+CAPTION_ANN = Ann.over("caption_embedding", "keyframe_id")
 CAPTION_RERANK = RERANK_SQL.format(table="caption_embedding", key="keyframe_id")
-ASR_ANN = ANN_SQL.format(table="transcript_embedding", key="segment_id")
+ASR_ANN = Ann.over("transcript_embedding", "segment_id")
 ASR_RERANK = RERANK_SQL.format(table="transcript_embedding", key="segment_id")
 VISUAL_EXACT = EXACT_SQL.format(table="keyframe_embedding", key="keyframe_id", owner="keyframes")
 CAPTION_EXACT = EXACT_SQL.format(table="caption_embedding", key="keyframe_id", owner="keyframes")
@@ -305,7 +330,7 @@ def _expand_to_keyframes(conn, scene_rows, limit):
     return out
 
 
-def _ann_rerank(conn, ann_sql, rerank_sql, query_vector, model_id, dims, oversample=None):
+def _ann_rerank(conn, ann, rerank_sql, query_vector, model_id, dims, oversample=None):
     """
     Oversample on the binary index, then rerank the candidates against the full halfvec.
 
@@ -323,8 +348,9 @@ def _ann_rerank(conn, ann_sql, rerank_sql, query_vector, model_id, dims, oversam
             # yields 1000. Relaxed order is fine: the rerank re-sorts by exact distance immediately afterwards.
             cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
             cur.execute("SET LOCAL hnsw.max_scan_tuples = %s", (conf.HNSW_MAX_SCAN_TUPLES,))
-        cur.execute(ann_sql, {"model_id": model_id, "dims": dims, "query": query_vector,
-                              "oversample": depth})
+        sql, extra = ann.statement(cur, model_id)
+        cur.execute(sql, {"model_id": model_id, "dims": dims, "query": query_vector,
+                          "oversample": depth, **extra})
         ids = [row[0] for row in cur.fetchall()]
         if not ids:
             return []
@@ -333,7 +359,7 @@ def _ann_rerank(conn, ann_sql, rerank_sql, query_vector, model_id, dims, oversam
         return [row[0] for row in cur.fetchall()]
 
 
-def _rank_vectors(conn, ann_sql, rerank_sql, exact_sql, exact_collection_sql, query_vector,
+def _rank_vectors(conn, ann, rerank_sql, exact_sql, exact_collection_sql, query_vector,
                   model_id, dims, scope, oversample=None):
     """
     Exact over the Scope's videos when they are few enough, else exact over its collection when
@@ -344,7 +370,7 @@ def _rank_vectors(conn, ann_sql, rerank_sql, exact_sql, exact_collection_sql, qu
     elif scope.exact_collection:
         sql, params = exact_collection_sql, {"collection": scope.collection}
     else:
-        return _ann_rerank(conn, ann_sql, rerank_sql, query_vector, model_id, dims, oversample)
+        return _ann_rerank(conn, ann, rerank_sql, query_vector, model_id, dims, oversample)
     with conn.cursor() as cur:
         cur.execute(sql, {**params, "model_id": model_id, "dims": dims, "query": query_vector,
                           "limit": oversample or Config.ANN_OVERSAMPLE})

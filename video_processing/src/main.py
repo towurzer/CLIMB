@@ -214,8 +214,8 @@ def dispatch(args, conn=None):
             build_indexes(conn)
         elif args.action == "drop":
             drop_indexes(conn)
-        for name, exists, size in index_status(conn):
-            print(f"  {name:34s} {'built' if exists else 'missing':8s} {size}")
+        for name, state, size in index_status(conn):
+            print(f"  {name:34s} {state:8s} {size}")
     elif args.command == "run":
         stages = [s.strip() for s in args.stages.split(",") if s.strip()]
         unknown = [s for s in stages if s not in RUN_ORDER]

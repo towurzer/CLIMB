@@ -7,7 +7,7 @@ from pydantic import BaseModel
 import custom_logger
 from config import Config
 from db.connection import connect_to_database
-from db.index_ops import apply_serve_tuning
+from db.index_ops import apply_serve_tuning, outdated_ann_indexes
 from db.migrate import migration_status
 from retrieval.engine import SearchEngine
 
@@ -35,6 +35,10 @@ async def lifespan(app: FastAPI):
         if pending_migrations:
             logger.error(f"Database schema is behind ({', '.join(pending_migrations)}): "
                          f"run `python main.py migrate`. Searches are refused until then.")
+        elif outdated := [index for index, *_ in outdated_ann_indexes(conn)]:
+            logger.warning(f"Search works, but finds less than it could: run `python main.py index "
+                           f"build` for {', '.join(outdated)}.")
+        conn.commit()
         search_engine = SearchEngine(conn)
     else:
         logger.error("Could not connect to the database at startup.")

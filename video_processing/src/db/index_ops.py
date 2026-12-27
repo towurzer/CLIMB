@@ -37,11 +37,39 @@ ANN_INDEX_PREFIX = "keyframe_embedding_m"
 # 11-20 ms scanning, on a table small enough that the scan should have been winning)
 ANN_TABLES = ("keyframe_embedding", "caption_embedding", "transcript_embedding")
 
+# Tables whose codes are sign(x - centre), centre being the average of their vectors.
+#
+# The text model puts every text into a narrow cone (the average caption vector has length 0.88),
+# so the plain sign of a component mostly says on which side of zero the average lies: 584 of the
+# 1024 bits were the same in over 90% of 5.3M captions. Recall@20 at 4000 candidates over the VBS
+# task texts, plain -> centred: captions 0.80 -> 0.99, speech at 500 candidates 0.53 -> 0.97.
+# Keyframes stay plain: a text query and the images have different averages, and centring took them
+# from 0.90 to 0.84 (EXPERIMENTS.md, 2026-12-27).
+CENTRED_TABLES = ("caption_embedding", "transcript_embedding")
+CENTRE_SAMPLE_ROWS = 100_000
+
+# What the index stores and what a query is turned into. Postgres only uses the index when the
+# query's expression is the index's, the centre included.
+PLAIN_CODE = "binary_quantize({vector}::halfvec({dims}))::bit({dims})"
+CENTRED_CODE = "binary_quantize({vector}::halfvec({dims}) - {centre}::halfvec({dims}))::bit({dims})"
+
 CREATE_ANN_INDEX = """
-    CREATE INDEX IF NOT EXISTS {name} ON {table}
-    USING hnsw ((binary_quantize(embedding::halfvec({dims}))::bit({dims})) bit_hamming_ops)
+    CREATE INDEX {name} ON {table}
+    USING hnsw (({code}) bit_hamming_ops)
     WITH (m = {m}, ef_construction = {ef_construction})
     WHERE model_id = {model_id};
+"""
+
+# SYSTEM reads whole pages, spread over the table. REPEATABLE: the same table gives the same centre.
+MEASURE_CENTRE = """
+    SELECT (avg(embedding::halfvec({dims}))::halfvec({dims}))::text
+    FROM {table} TABLESAMPLE SYSTEM (%s) REPEATABLE (0)
+    WHERE model_id = %s;
+"""
+
+SAVE_CENTRE = """
+    INSERT INTO ann_centre (table_name, model_id, centre) VALUES (%s, %s, %s::halfvec)
+    ON CONFLICT (table_name, model_id) DO UPDATE SET centre = EXCLUDED.centre;
 """
 
 SELECT_MODELS_WITH_ROWS = """
@@ -53,7 +81,22 @@ SELECT_MODELS_WITH_ROWS = """
 
 
 def ann_index_name(model_id: int, table: str = "keyframe_embedding") -> str:
+    return f"{table}_m{model_id}_{'cbq' if table in CENTRED_TABLES else 'bq'}_hnsw"
+
+
+def plain_index_name(model_id: int, table: str) -> str:
+    """The index of a table in CENTRED_TABLES before its codes were centred."""
     return f"{table}_m{model_id}_bq_hnsw"
+
+
+def ann_centre(cur, table: str, model_id: int):
+    """The vector to subtract from a query against this table, as text; None for plain codes."""
+    if table not in CENTRED_TABLES:
+        return None
+    cur.execute("SELECT centre::text FROM ann_centre WHERE table_name = %s AND model_id = %s",
+                (table, model_id))
+    row = cur.fetchone()
+    return row[0] if row else None
 
 TEXT_INDEXES = [
     ("keyframe_text_tsv_idx",
@@ -156,24 +199,77 @@ def _create_index(conn, sql, logger):
         cur.execute(f"SET max_parallel_maintenance_workers = {Config().PG_BUILD_PARALLEL_WORKERS};")
 
 
-def build_indexes(conn, ann=True, text=True, analyze=True):
-    """Creates the derived indexes. Safe to re-run; each statement is IF NOT EXISTS."""
+def _ann_options(table):
     conf = Config()
+    return {"m": conf.HNSW_M, "ef_construction": conf.HNSW_EF_CONSTRUCTION[table]}
+
+
+def _built_options(conn, index):
+    """The m and ef_construction an index was built with; None if there is no such index."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT reloptions FROM pg_class WHERE oid = to_regclass(%s) AND relkind = 'i'",
+                    (index,))
+        row = cur.fetchone()
+    return None if row is None else {k: int(v) for k, v in (o.split("=") for o in row[0] or [])}
+
+
+def outdated_ann_indexes(conn):
+    """[(index, table, model_id, name, dims)] that are missing or were built differently."""
+    return [(ann_index_name(model_id, table), table, model_id, name, dims)
+            for table in ANN_TABLES for model_id, name, dims in embedded_models(conn, table)
+            if _built_options(conn, ann_index_name(model_id, table)) != _ann_options(table)]
+
+
+def _measure_centre(conn, table, model_id, dims):
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT count(*) FROM {table}")
+        share = min(100.0, 100.0 * CENTRE_SAMPLE_ROWS / cur.fetchone()[0])
+        sql = MEASURE_CENTRE.format(table=table, dims=dims)
+        cur.execute(sql, (share, model_id))
+        centre = cur.fetchone()[0]
+        if centre is None:  # none of this model's rows were on the sampled pages
+            cur.execute(sql, (100, model_id))
+            centre = cur.fetchone()[0]
+    return centre
+
+
+def _build_ann_index(conn, index, table, model_id, dims, logger):
+    """
+    Builds an index under a temporary name and then puts it in the old one's place, together with
+    the centre queries have to subtract. Searches use the old index until that moment.
+    """
+    centre = _measure_centre(conn, table, model_id, dims) if table in CENTRED_TABLES else None
+    code = (PLAIN_CODE if centre is None else CENTRED_CODE).format(
+        vector="embedding", dims=dims, centre=f"'{centre}'")
+    building = f"{index}_new"
+    with conn.cursor() as cur:
+        cur.execute(f"DROP INDEX IF EXISTS {building};")  # of a build that was interrupted
+    conn.commit()
+    _create_index(conn, CREATE_ANN_INDEX.format(name=building, table=table, code=code,
+                                                model_id=model_id, **_ann_options(table)), logger)
+    with conn.cursor() as cur:
+        for old in {index, plain_index_name(model_id, table)}:
+            cur.execute(f"DROP INDEX IF EXISTS {old};")
+        cur.execute(f"ALTER INDEX {building} RENAME TO {index};")
+        if centre is not None:
+            cur.execute(SAVE_CENTRE, (table, model_id, centre))
+    conn.commit()
+
+
+def build_indexes(conn, ann=True, text=True, analyze=True):
+    """
+    Creates the derived indexes. Safe to re-run: what is there is kept, except a vector index that
+    was built with other settings than today's, which is replaced.
+    """
     logger = custom_logger.get_logger("index_ops")
 
     apply_build_tuning(conn)
 
     if ann:
-        for table in ANN_TABLES:
-            for model_id, name, dims in embedded_models(conn, table):
-                index = ann_index_name(model_id, table)
-                logger.info(f"Building {index} for {name} ({dims}d) -- this is the long one...")
-                sql = CREATE_ANN_INDEX.format(
-                    name=index, table=table, dims=dims, model_id=model_id,
-                    m=conf.HNSW_M, ef_construction=conf.HNSW_EF_CONSTRUCTION,
-                )
-                _create_index(conn, sql, logger)
-                logger.info(f"Built {index}.")
+        for index, table, model_id, name, dims in outdated_ann_indexes(conn):
+            logger.info(f"Building {index} for {name} ({dims}d) -- this is the long one...")
+            _build_ann_index(conn, index, table, model_id, dims, logger)
+            logger.info(f"Built {index}.")
 
     if text:
         for name, sql in TEXT_INDEXES:
@@ -198,8 +294,8 @@ def drop_indexes(conn, ann=True, text=True):
 
     targets = []
     if ann:
-        targets.extend(ann_index_name(m[0], table)
-                       for table in ANN_TABLES for m in embedded_models(conn, table))
+        targets.extend(name for table in ANN_TABLES for m in embedded_models(conn, table)
+                       for name in {ann_index_name(m[0], table), plain_index_name(m[0], table)})
     if text:
         targets.extend(name for name, _ in TEXT_INDEXES)
 
@@ -220,7 +316,8 @@ def embedded_models(conn, table: str = "keyframe_embedding"):
 
 
 def index_status(conn):
-    """Returns [(index_name, exists, size_pretty)] for reporting."""
+    """Returns [(index_name, 'built' | 'outdated' | 'missing', size_pretty)] for reporting."""
+    outdated = {index for index, *_ in outdated_ann_indexes(conn)}
     expected = ([ann_index_name(m[0], table)
                  for table in ANN_TABLES for m in embedded_models(conn, table)]
                 + [name for name, _ in TEXT_INDEXES])
@@ -236,4 +333,5 @@ def index_status(conn):
         )
         present = dict(cur.fetchall())
 
-    return [(name, name in present, present.get(name, "-")) for name in expected]
+    return [(name, "missing" if name not in present else "outdated" if name in outdated else "built",
+             present.get(name, "-")) for name in expected]
