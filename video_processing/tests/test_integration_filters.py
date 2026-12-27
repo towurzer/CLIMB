@@ -149,6 +149,42 @@ def _word(text):
     return words[0] if words else None
 
 
+def test_what_is_said_in_a_small_collection_is_ranked_quickly_and_exactly(db):
+    """MVK has next to no speech, and the planner used to order all of V3C's before noticing."""
+    import json
+
+    import numpy as np
+    from retrieval import retrievers
+
+    with db.cursor() as cur:
+        cur.execute("""
+            SELECT e.segment_id, e.embedding::text, e.model_id
+            FROM transcript_embedding e
+            WHERE e.segment_id = ANY (ARRAY(SELECT t.segment_id
+                                            FROM videos v JOIN transcript_segment t USING (video_id)
+                                            WHERE v.collection = 'MVK'))
+        """)
+        rows = cur.fetchall()
+        if not rows:
+            pytest.skip("no embedded speech in MVK here")
+        vectors = {row[0]: np.array(json.loads(row[1])) for row in rows}
+        query = vectors[rows[0][0]]
+        cosine = {key: v @ query / np.linalg.norm(v) / np.linalg.norm(query)
+                  for key, v in vectors.items()}
+
+        cur.execute("SET LOCAL statement_timeout = '3s'")
+        cur.execute(retrievers.ASR_EXACT_COLLECTION, {
+            "collection": "MVK", "model_id": rows[0][2], "dims": len(query), "limit": 500,
+            "query": rows[0][1]})
+        found = [row[0] for row in cur.fetchall()]
+    db.rollback()
+
+    assert set(found) == set(vectors)
+    assert found[0] == rows[0][0]
+    ranked = [cosine[key] for key in found]
+    assert all(a >= b - 1e-4 for a, b in zip(ranked, ranked[1:]))
+
+
 def test_text_and_said_must_both_hold_in_the_same_video(worker, corpus, db):
     if not corpus["ocr"] or not corpus["transcripts"]:
         pytest.skip("needs OCR and transcripts")

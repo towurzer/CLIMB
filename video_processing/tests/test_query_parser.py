@@ -180,6 +180,29 @@ def test_first_word_capital_is_not_a_proper_noun():
     assert tokens == ["bakery", "sign"]
 
 
+@pytest.mark.parametrize("text, tokens, named", [
+    ("a man on a bridge. Two boats pass. When it ends", ["bridge", "two", "boats", "pass", "when", "ends"], False),
+    ("a shop! Red door? Blue car… Green tree", ["shop", "red", "door", "blue", "car", "green", "tree"], False),
+    ('he says "stop." Two cars wait', ["says", "stop", "two", "cars", "wait"], False),
+    ("a red door\nTwo cars", ["red", "door", "two", "cars"], False),
+    ("a sign reading Dupont. Two men enter", ["dupont"], True),
+    ("Two men enter. The sign reads Dupont", ["dupont"], True),
+])
+def test_the_first_word_of_any_sentence_is_not_a_proper_noun(text, tokens, named):
+    assert ocr_terms(text) == (tokens, named)
+
+
+@pytest.mark.parametrize("text, tokens", [
+    ("a pack of Dr. Oetker pizza", ["dr", "oetker"]),
+    ("a book by J. Smith", ["j", "smith"]),
+    ("the U.S. Army marches", ["u", "s", "army"]),
+    ("the page www.Example.com", ["example"]),
+    ("a sign (Dupont) and St. Pauli", ["dupont", "st", "pauli"]),
+])
+def test_a_full_stop_inside_a_name_does_not_end_the_sentence(text, tokens):
+    assert ocr_terms(text) == (tokens, True)
+
+
 def test_tokens_are_deduped_in_order():
     assert distinctive_tokens("bakery bakery bridge bakery") == ["bakery", "bridge"]
 

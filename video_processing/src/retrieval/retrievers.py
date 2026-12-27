@@ -115,7 +115,7 @@ EXACT_SQL = """
 """
 
 # Exact distance over every vector of one collection, for a Scope whose collection is small.
-# Reaches the rows through videos -> keyframes / transcript_segment by video id, then the primary key.
+# Reaches the rows through videos -> keyframes by video id, then the primary key.
 EXACT_COLLECTION_SQL = """
     SELECT e.{key}
     FROM {table} e
@@ -141,8 +141,20 @@ VISUAL_EXACT_COLLECTION = EXACT_COLLECTION_SQL.format(table="keyframe_embedding"
                                                       owner="keyframes")
 CAPTION_EXACT_COLLECTION = EXACT_COLLECTION_SQL.format(table="caption_embedding", key="keyframe_id",
                                                        owner="keyframes")
-ASR_EXACT_COLLECTION = EXACT_COLLECTION_SQL.format(table="transcript_embedding", key="segment_id",
-                                                   owner="transcript_segment")
+# Its own statement, which finds the collection's segments first. Nearly all speech is V3C's (MVK has
+# 18 embedded segments of 1.4 million), and expecting MVK to have its share the planner ordered every
+# segment by distance before looking at the collection: 7 s against 0.1 s.
+ASR_EXACT_COLLECTION = """
+    SELECT e.segment_id
+    FROM transcript_embedding e
+    WHERE e.segment_id = ANY (ARRAY(SELECT t.segment_id
+                                    FROM videos v
+                                             JOIN transcript_segment t ON t.video_id = v.video_id
+                                    WHERE v.collection = %(collection)s))
+      AND e.model_id = %(model_id)s
+    ORDER BY e.embedding::halfvec(%(dims)s) <=> %(query)s::halfvec(%(dims)s), e.segment_id
+    LIMIT %(limit)s;
+"""
 
 # Metadata and filtering for an already-ranked set of keyframes. Single table plus a tiny join to
 # videos, both on primary keys.

@@ -94,6 +94,11 @@ STOPWORDS = {
 
 MIN_TOKEN_LENGTH = 3
 
+# What stands between two words when the second one starts a sentence.
+SENTENCE_END = re.compile(r"""[.!?…]["'”’)\]]*\s|\n""")
+# Their full stop does not end a sentence: "Dr. Oetker". Nor does an initial's, "J. Smith".
+ABBREVIATIONS = {"dr", "mr", "mrs", "ms", "prof", "st", "mt", "vs"}
+
 
 @dataclass
 class ParsedQuery:
@@ -170,13 +175,24 @@ def ocr_terms(text: str) -> tuple:
     if not words:
         return [], False
 
-    proper = [w for i, w in enumerate(words)
-              if i > 0 and w[:1].isupper() and w.lower() not in STOPWORDS]
+    proper = [w for w in _mid_sentence(text) if w[:1].isupper() and w.lower() not in STOPWORDS]
     if proper:
         return _dedupe(w.lower() for w in proper), True
 
     return _dedupe(w.lower() for w in words
                    if len(w) >= MIN_TOKEN_LENGTH and w.lower() not in STOPWORDS), False
+
+
+def _mid_sentence(text: str) -> list:
+    """The words that do not start a sentence, where a capital letter would mean nothing."""
+    words = list(WORD.finditer(text))
+    kept = []
+    for previous, word in zip(words, words[1:]):
+        abbreviated = len(previous[0]) == 1 or previous[0].lower() in ABBREVIATIONS
+        between = text[previous.end():word.start()]
+        if not SENTENCE_END.search(between) or (abbreviated and between.startswith(".")):
+            kept.append(word[0])
+    return kept
 
 
 # Tags run up to four words ("of monsters and men"), and 30% of the local V3C tags have more than one.

@@ -1476,7 +1476,9 @@ are: a video with a transcript is never transcribed again.
 This exists because the badges made a problem impossible to ignore. OCR used to be weighted 4x on the reasoning that an
 exact match on a proper noun is close to proof, which it is, for a proper noun. But when your query is lowercase the
 lexical pass falls back to every content word, so `a snowboarder doing a backflip` goes hunting for scenes whose
-subtitles say "backflip", and eight of those sat above the first actual snowboarder.
+subtitles say "backflip", and eight of those sat above the first actual snowboarder. A capital at the start of a
+sentence does not make a name either: "Two men on a boat. When they leave..." used to send OCR looking for one very
+special sign that says "When".
 
 So the weights got measured instead of argued about, on the 83 textual KIS tasks the VBS has published for 2019 to 2026
 ([VBS-Archive](https://github.com/lucaro/VBS-Archive)), each asked three times, with one, two and all three hints, in
