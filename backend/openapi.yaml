@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Video Retrieval API",
-    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.\n\nv2.6.0: GET /climb/search/moments/{video_id} answers where in one video a query fits best. `by_video=1` on a search of a small collection answers with one result per video. A search says in `unread` what a model left out of a text that was too long for it, and each clip of a recording names its `twins`, the same file under another id.\n\nv2.7.0: GET /climb/dres/verdicts answers what became of submissions DRES had not judged when it took them, by the `verdict_id` of the submission's answer. The scenes of a video name its `collection`.",
-    "version": "2.7.0"
+    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.\n\nv2.6.0: GET /climb/search/moments/{video_id} answers where in one video a query fits best. `by_video=1` on a search of a small collection answers with one result per video. A search says in `unread` what a model left out of a text that was too long for it, and each clip of a recording names its `twins`, the same file under another id.\n\nv2.7.0: GET /climb/dres/verdicts answers what became of submissions DRES had not judged when it took them, by the `verdict_id` of the submission's answer. The scenes of a video name its `collection`.\n\nv2.8.0: /climb/log takes what the operator does in the frontend for the interaction log, and says how much of it was written and sent to DRES.",
+    "version": "2.8.0"
   },
   "servers": [
     {
@@ -1494,6 +1494,136 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/climb/log": {
+      "get": {
+        "summary": "State of the interaction log",
+        "operationId": "logState",
+        "description": "Whether the log is written and sent (CLIMB_INTERACTION_LOG), and how much of it was.",
+        "responses": {
+          "200": {
+            "description": "The state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "mode",
+                    "file",
+                    "written",
+                    "dres"
+                  ],
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "file",
+                        "dres",
+                        "off"
+                      ]
+                    },
+                    "file": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "The file of this backend, null while nothing is written"
+                    },
+                    "written": {
+                      "type": "integer",
+                      "description": "Entries in the file"
+                    },
+                    "dres": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Since the last DRES login. Null when nothing is sent.",
+                      "properties": {
+                        "evaluation": {
+                          "type": "string"
+                        },
+                        "sent": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        },
+                        "waiting": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Report interactions",
+        "operationId": "logInteractions",
+        "description": "What the operator did in the frontend. Searches and submissions are logged by their own routes. The answer comes before anything is written or sent.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "events"
+                ],
+                "properties": {
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "action"
+                      ],
+                      "additionalProperties": true,
+                      "properties": {
+                        "action": {
+                          "type": "string",
+                          "description": "One of ACTIONS in backend/interactionLog.js; any other is logged as category OTHER"
+                        },
+                        "at": {
+                          "type": "integer",
+                          "description": "When it happened, UNIX time in ms. Now if left out."
+                        },
+                        "value": {
+                          "type": "string"
+                        },
+                        "video_id": {
+                          "type": "string"
+                        },
+                        "frame": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "events": [
+                  {
+                    "action": "play",
+                    "at": 1798414643925,
+                    "video_id": "00191",
+                    "frame": 120
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Taken"
+          },
+          "400": {
+            "description": "`events` is not a list of actions"
           }
         }
       }

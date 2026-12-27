@@ -100,7 +100,9 @@ def spawn_backend(port, **env_extra):
     collection-name cache, and now the AVS session mirror -- so a test that needs them empty cannot
     get there by resetting anything. Starting a second process is the honest way to get a clean one.
     """
-    server = _spawn(["node", "server.js"], REPO_ROOT / "backend", {"BACKEND_PORT": port, **env_extra})
+    server = _spawn(["node", "server.js"], REPO_ROOT / "backend", {
+        "BACKEND_PORT": port, "SEARCH_ENGINE_URL": WORKER_URL, "CLIMB_INTERACTION_LOG": "off",
+        **env_extra})
     base = f"http://localhost:{port}"
     try:
         _await_http(f"{base}/climb/avs/sessions", f"a second backend on {port}")

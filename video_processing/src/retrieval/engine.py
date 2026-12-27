@@ -446,6 +446,22 @@ class SearchEngine:
         return query_parser.parse_temporal(query, conf.TEMPORAL_DEFAULT_DELTA_MS,
                                            conf.TEMPORAL_MAX_DELTA_MS, conf.TEMPORAL_MAX_STAGES)
 
+    def read_query(self, query) -> dict:
+        """What the text of a search was read as, stage by stage."""
+        parsed = self._parse(query)
+        return {
+            "stages": [{
+                "free_text": stage.free_text,
+                "ocr_phrases": stage.ocr_phrases,
+                "ocr_filters": stage.ocr_filters,
+                "asr_phrases": stage.asr_phrases,
+                "tags": stage.tags,
+            } for stage in parsed.stages],
+            "gaps_ms": parsed.gaps_ms,
+            "only_videos": parsed.only_videos,
+            "exclude_videos": parsed.exclude_videos,
+        }
+
     def _unread(self, parsed, collection, allowed) -> list:
         """What the models of this search leave out of the query's text, see SearchResult.unread."""
         from pipeline.text_embed import as_query

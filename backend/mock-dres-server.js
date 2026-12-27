@@ -2,9 +2,10 @@
  * A mock DRES v2 server, for developing and testing submission without a live competition.
  *
  * It implements only what `controller/dres.controller.js` and `dresVerdicts.js` actually call --
- * login, the client evaluation list, currentTask, submit, and the list of submissions -- but it implements them strictly: a wrong session is
+ * login, the client evaluation list, currentTask, submit, the list of submissions, the server's time and the
+ * two log routes of `interactionLog.js` -- but it implements them strictly: a wrong session is
  * a 401, an unknown evaluation is a 404, and a submission that omits `mediaItemCollectionName`
- * while naming a media item is a 400.
+ * while naming a media item, or a log entry that is not exactly in DRES's format, is a 400.
  *
  *   node backend/mock-dres-server.js            # port 8080
  *   MOCK_DRES_PORT=9090 node ...                # somewhere else
@@ -17,13 +18,16 @@
  *   GET  /mock/submissions                       everything received, newest last
  *   POST /mock/judge       {video_id, verdict}    a judge decides on everything sent for that video
  *   POST /mock/viewing     {allowed}              whether participants may list the submissions
+ *   GET  /mock/logs                              every log entry received, newest last
+ *   POST /mock/logging     {httpStatus}           what the next log entries are answered with
  *   POST /mock/reset                             back to defaults, submissions cleared
  */
 
 const express = require('express');
 
 const app = express();
-app.use(express.json());
+// A result log holds up to 10,000 results
+app.use(express.json({limit: '5mb'}));
 
 const PORT = process.env.MOCK_DRES_PORT || 8080;
 const REQUIRE_COLLECTION = process.env.MOCK_REQUIRE_COLLECTION !== '0';
@@ -50,12 +54,14 @@ const DEFAULTS = {
     hints: [],
     // DRES locks a running task's hint for participants; hintLocked makes the mock do the same.
     hintLocked: false,
-    viewingAllowed: true
+    viewingAllowed: true,
+    logStatus: 200
 };
 
 let sessions = new Map();
 let state = structuredClone(DEFAULTS);
 let submissions = [];
+let logs = [];
 
 const EVALUATIONS = [
     {id: `eval-${EVALUATION_NAME.toLowerCase()}`, name: EVALUATION_NAME, status: 'ACTIVE', templateId: 'tpl-1'},
@@ -250,7 +256,82 @@ const submissionList = (req, res) => {
 app.get('/api/v2/evaluation/:evaluationId/submission/list', submissionList);
 app.get('/api/v2/evaluation/:evaluationId/submission/list/after/:timestamp', submissionList);
 
+// interaction and result log
+
+app.get('/api/v2/status/time', (req, res) => res.status(200).json({timeStamp: Date.now()}));
+
+const isText = (value) => typeof value === 'string';
+const isInt64 = (value) => Number.isSafeInteger(value);
+const isInt32 = (value) => Number.isInteger(value) && Math.abs(value) < 2 ** 31;
+const listOf = (check) => (value) => {
+    if (!Array.isArray(value)) return 'must be a list';
+    for (const [i, item] of value.entries()) {
+        const problem = check(item);
+        if (problem) return `[${i}] ${problem}`;
+    }
+    return null;
+};
+const is = (test, what) => (value) => (test(value) ? null : `must be ${what}`);
+// Every field there and no other, as DRES's API description has it (additionalProperties: false)
+const shapeOf = (required, optional = {}) => (value) => {
+    if (typeof value !== 'object' || value === null) return 'must be an object';
+    const unknown = Object.keys(value).find((key) => !(key in required) && !(key in optional));
+    if (unknown) return `has an unknown field ${unknown}`;
+    for (const [key, check] of Object.entries(required)) {
+        const problem = value[key] == null ? 'is missing' : check(value[key]);
+        if (problem) return `${key} ${problem}`;
+    }
+    for (const [key, check] of Object.entries(optional)) {
+        const problem = value[key] == null ? null : check(value[key]);
+        if (problem) return `${key} ${problem}`;
+    }
+    return null;
+};
+
+const CATEGORIES = ['TEXT', 'IMAGE', 'SKETCH', 'FILTER', 'BROWSING', 'COOPERATION', 'OTHER'];
+const text = is(isText, 'a text');
+const time = is(isInt64, 'a whole number');
+const queryEvents = listOf(shapeOf({
+    timestamp: time,
+    category: is((value) => CATEGORIES.includes(value), `one of ${CATEGORIES.join(', ')}`),
+    type: text,
+    value: text
+}));
+const answers = listOf(shapeOf({
+    answer: shapeOf({}, {text, mediaItemName: text, mediaItemCollectionName: text, start: time, end: time})
+}, {rank: is(isInt32, 'a whole number')}));
+const LOG_FORMATS = {
+    query: shapeOf({timestamp: time, events: queryEvents}),
+    result: shapeOf({
+        timestamp: time, sortType: text, resultSetAvailability: text, results: answers, events: queryEvents
+    })
+};
+
+app.post('/api/v2/log/:kind/:evaluationId', (req, res) => {
+    if (!requireSession(req, res)) return;
+    const {kind, evaluationId} = req.params;
+    if (!LOG_FORMATS[kind] || !EVALUATIONS.some(e => e.id === evaluationId)) {
+        return res.status(404).json({status: false, description: 'No such evaluation'});
+    }
+    const problem = LOG_FORMATS[kind](req.body);
+    const status = problem ? 400 : state.logStatus;
+    logs.push({at: Date.now(), kind, evaluationId, status, problem, body: req.body});
+    if (problem) log(`${kind} log REJECTED: ${problem}`);
+    if (status !== 200) return res.status(status).json({status: false, description: problem || 'Not taken'});
+    log(`${kind} log ok, ${kind === 'query'
+        ? req.body.events.map((e) => `${e.category}/${e.type} ${e.value}`).join(' | ')
+        : `${req.body.results.length} results by ${req.body.sortType}`}`);
+    res.status(200).json({status: true, description: 'Log received'});
+});
+
 // test hooks
+
+app.get('/mock/logs', (req, res) => res.status(200).json(logs));
+
+app.post('/mock/logging', (req, res) => {
+    state.logStatus = req.body?.httpStatus || 200;
+    res.status(200).json({httpStatus: state.logStatus});
+});
 
 app.post('/mock/judge', (req, res) => {
     const {video_id, verdict, username} = req.body || {};
@@ -289,6 +370,7 @@ app.get('/mock/submissions', (req, res) => res.status(200).json(submissions));
 app.post('/mock/reset', (req, res) => {
     state = structuredClone(DEFAULTS);
     submissions = [];
+    logs = [];
     sessions = new Map();
     log('reset');
     res.status(200).json({ok: true});

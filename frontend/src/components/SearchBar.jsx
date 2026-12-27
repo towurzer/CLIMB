@@ -1,6 +1,7 @@
 import {useState, useRef, useEffect, useLayoutEffect} from "react";
 import {COLLECTIONS, sourcesFor} from "../sources";
 import {copyNextWord, cycleFilter, startStage} from "../shortcuts";
+import {logAction} from "../interactionLog";
 
 // The query syntax has nowhere else to be discovered, so it hangs off the input as a tooltip.
 const SYNTAX_HELP = [
@@ -98,6 +99,7 @@ function SearchBar({input, onInputChange, focusRequested, onFocused, onSecondTab
     };
 
     const handleHistoryClick = (entry) => {
+        logAction("history", {value: entry});
         onInputChange(entry);
         onSearch(entry);
         setShowHistory(false);

@@ -5,6 +5,7 @@ import {sceneKey} from "../sceneKey";
 import {formatDuration, formatTimecode} from "../timecode";
 import {COLLECTIONS} from "../sources";
 import {clipLabel} from "../useRecording";
+import {logAction, seenAs, useLoggedText} from "../interactionLog";
 
 const SHOTS_PER_PAGE = 60;
 
@@ -59,6 +60,7 @@ function VideoBrowser({
     const [scrollTarget, setScrollTarget] = useState(null);
     const grid = useRef(null);
     const [filter, setFilter] = useState("");
+    useLoggedText("videoFilter", filter);
     // True when the shot view was opened by a deep link (Browse in Fullscreen) rather than by
     // clicking a card in the grid. The back arrow follows the way in, so it leads back out.
     const [openedByDeepLink, setOpenedByDeepLink] = useState(false);
@@ -166,7 +168,10 @@ function VideoBrowser({
         };
     };
 
-    const handleVideoClick = (video) => openShots(video, false);
+    const handleVideoClick = (video) => {
+        logAction("openKeyframes", {video_id: video.video_id});
+        openShots(video, false);
+    };
 
     const loadMoreShots = useCallback(() => {
         if (!selectedVideo || shotsLoadingMore || shotsLoading) return;
@@ -219,6 +224,7 @@ function VideoBrowser({
     // to the video grid if the user got here by clicking a card.
     const exitsToCaller = openedByDeepLink && Boolean(onExitBrowse);
     const handleBack = () => {
+        logAction("back");
         if (exitsToCaller) {
             onExitBrowse();
             return;
@@ -324,6 +330,7 @@ function VideoBrowser({
                                     <div
                                         key={keyframe.keyframe_id}
                                         data-keyframe-id={keyframe.keyframe_id}
+                                        {...seenAs(shot.video_id || selectedVideo.video_id, keyframe.frame_number)}
                                         className={`browse-card ${keyframe.keyframe_id === selectedKeyframeId ? "selected" : ""} ${submitted ? "submitted" : ""} ${covered ? "covered" : ""} ${teamHit ? "team-hit" : ""}`}
                                         onClick={() => handleShotClick(shot, keyframe)}
                                     >
@@ -386,7 +393,7 @@ function VideoBrowser({
                     const covered = oneClip && marks.coveredVideos.has(video.video_id);
                     const teamHits = oneClip && marks.teamHits.get(video.video_id);
                     return (
-                    <div key={video.video_id} className={`browse-card ${covered ? "covered" : ""} ${teamHits ? "team-hit" : ""}`} onClick={() => handleVideoClick(video)}>
+                    <div key={video.video_id} {...seenAs(video.video_id)} className={`browse-card ${covered ? "covered" : ""} ${teamHits ? "team-hit" : ""}`} onClick={() => handleVideoClick(video)}>
                         <div className="browse-card-thumb">
                             <img src={video.thumbnail_url} alt={video.video_id} loading="lazy"/>
                             <span className="browse-card-badge">

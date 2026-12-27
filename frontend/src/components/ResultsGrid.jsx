@@ -2,6 +2,7 @@ import {useEffect, useRef} from "react";
 import {isHidden, NO_MARKS} from "../avsView";
 import {teamHitLabel} from "../hints";
 import {SIGNAL_LABELS} from "../sources";
+import {seenAs} from "../interactionLog";
 
 // A gap between two scenes of an `A >> B` chain, not a position in the video, so it reads as a
 // duration ("+12s"), not as a timecode.
@@ -84,6 +85,7 @@ function ResultsGrid({
                         key={result.keyframe_id ?? `${result.video_id}_${result.scene_id}`}
                         ref={isSelected ? selectedRef : null}
                         data-keyframe-id={result.keyframe_id}
+                        {...seenAs(result.video_id, result.frame_number)}
                         className={`result-card ${isSelected ? "selected" : ""} ${isCovered ? "covered" : ""} ${teamHits ? "team-hit" : ""}`}
                         onClick={() => onSelect(result)}
                     >
@@ -130,6 +132,7 @@ function ResultsGrid({
                                     <button
                                         key={partner.keyframe_id ?? `${partner.video_id}_${partner.scene_id}`}
                                         type="button"
+                                        {...seenAs(partner.video_id, partner.frame_number)}
                                         className={`temporal-partner${isSameScene(selectedResult, partner) ? " temporal-active" : ""}`}
                                         title={`Scene ${partner.scene_id}, ${formatGap(gaps[stage])} after the previous match`}
                                         onClick={(e) => {

@@ -387,6 +387,13 @@ AVS_SESSION_TOKEN=supersecrettoken
 CLIMB_USER=AlexHonold
 ```
 
+The organizers would like to know how you search. `file` (the default) writes your searches and clicks to
+`dataset/logs`, `dres` also sends them to the DRES you are logged in to, `off` keeps your secrets (2.7):
+
+```text:
+CLIMB_INTERACTION_LOG=dres
+```
+
 And one for where the source collections live (the videos, their scene files and info JSONs). The pipeline reads
 from it and the backend plays videos out of it, see "The source collections" below:
 
@@ -419,6 +426,7 @@ backend/
     avsSessionClient.js     # talks to the AVS session service, and mirrors it so search never waits
     avsView.js              # a session as one operator sees it: my submissions, my teammates'
     dresVerdicts.js         # asks DRES what the judges made of a submission it took without a verdict
+    interactionLog.js       # writes down every search and click, and sends them to DRES if you let it
     teamClient.js           # this stack's team membership, held like the DRES login
     serviceUrls.js          # resolves the backend / search engine / avs service base urls from env
     datasets.js             # finds a source video to play, from datasets.json
@@ -1781,15 +1789,16 @@ node backend/mock-dres-server.js     # port 8080, evaluation IVADL26 (MOCK_EVALU
 ```
 
 It implements the v2 client API CLIMB actually calls , login, `evaluation/list`, `evaluation/currentTask`,
-`submit/{evaluationId}`, `submission/list`, and is deliberately strict in the same places DRES is: unknown session → 401, unknown
-evaluation → 404, and **a submission naming a `mediaItemName` without a `mediaItemCollectionName` → 400**, which is
+`submit/{evaluationId}`, `submission/list`, `log/query` and `log/result` (2.7), and is deliberately strict in the same places DRES is: unknown session → 401, unknown
+evaluation → 404, a log entry with a field too many or too few → 400, and **a submission naming a `mediaItemName` without a `mediaItemCollectionName` → 400**, which is
 the rule the whole thing exists to catch. It also warns if an answer set ever carries more than one answer, because
 DRES grades only the first one and silently ignores the rest.
 
 Test hooks live under `/mock/*`: `POST /mock/verdict` sets what the next submission comes back as, `POST /mock/task`
 sets the current task (with `hints` and `elapsed`, the seconds it has been running, for the task bar), `GET /mock/submissions` shows everything received (with a recorded `shape` per submission, so
 the "N separate POSTs, one answer each" rule that AVS depends on is actually assertable), and `POST /mock/reset`
-clears it all again. For the judge who takes their time: set the verdict to `INDETERMINATE`, submit, and later
+clears it all again. `GET /mock/logs` shows the log entries it got, and `POST /mock/logging` with `{"httpStatus": 500}`
+makes it refuse the next ones. For the judge who takes their time: set the verdict to `INDETERMINATE`, submit, and later
 `POST /mock/judge` with `{"video_id": "00191", "verdict": "WRONG"}`. A second login, `rival` / `password`, is another
 team.
 
@@ -1844,6 +1853,45 @@ guess whether you are actually sharing a session:
 AVS sessions: shared via https://example.org
 AVS sessions: in-process (set AVS_SESSION_SERVICE_URL to collaborate across machines)
 ```
+
+##### 2.7 The interaction log
+
+The VBS organizers ask the teams to log what they do, so that afterwards somebody can find out why you were so good
+(or why you scrolled past the target three times). It is optional. `CLIMB_INTERACTION_LOG` in `.env` decides, the
+backend says at startup which one it is:
+
+- `file`, the default: everything goes to `dataset/logs/interactions-<start>-<port>.jsonl` (`CLIMB_INTERACTION_LOG_DIR`
+  for somewhere else), one JSON object per line, one file per start of the backend. Nothing leaves your machine.
+- `dres`: the same, and every entry also goes to the DRES you are logged in to. **Set this for the competition**, on
+  every laptop. Without a login there is nobody to send to, and through the read-only proxy nothing gets out.
+- `off`: nothing at all.
+
+Two kinds of entries go to DRES, in its own format (`/api/v2/log/query` and `/api/v2/log/result`):
+
+- **result**: after every search the whole ranked list (usually 500 results) and the query it came from.
+  A sequence that grows in the background sends its longer list again.
+- **query**: what you did. The search itself, scrolling (which ranks were on screen), opening results, stepping through
+  keyframes, playing and seeking, filters, datasets, hints to the team, submissions. They are collected for two seconds,
+  so a wild scroll is one request and not fifty.
+
+The file knows more than DRES does: which frames were on screen, the score and the rank per signal of every result, the
+whole request, the verdict of a submission, DRES's clock against yours (`dres_clock_offset_ms`), and per event the
+`class` of [Jäckl et al.](https://dl.acm.org/doi/10.1145/3805622.3810635) (Formulation, Query Submission, Traversing,
+Browsing, Other), for which DRES has no field. A search costs about 80 KB, so a long day of searching stays well below
+100 MB. The files are never deleted for you.
+
+It can never cost you points: an entry is on the disk before it is sent, a search or submission waits for neither, and if
+DRES refuses, the backend says so once and goes on writing the file. `curl localhost:8000/climb/log` shows how many
+entries were written, sent and refused.
+
+Categories and types are the ones from the organizers' "VBS Logging" description: `TEXT/jointEmbedding` (SigLIP2 and
+PeskaVLP), `TEXT/caption`, `TEXT/OCR`, `TEXT/ASR`, `TEXT/metadata`, `IMAGE/globalFeatures` (Find similar),
+`BROWSING/rankedList` and so on. A few things had no name there, so we made some up, and the organizers want to hear
+about those: `FILTER/dataset`, `FILTER/videoId`, `FILTER/excludeVideo`, `FILTER/OCR`, `BROWSING/queryHistory`,
+`COOPERATION/hint`, `/team`, `/avsSession`, `/teamSubmissions`, `OTHER/textInput`, `/sources`, `/task`, `/submission`,
+and `fusion` as the `sortType` when more than one of them ranked the list. The whole mapping is one table, `ACTIONS` in
+`backend/interactionLog.js`. A new button gets a line there and a `logAction(...)` in the frontend, and a test complains
+if you forget the first one.
 
 ### 3. Frontend
 

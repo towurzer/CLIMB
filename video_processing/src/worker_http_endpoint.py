@@ -106,6 +106,7 @@ def do_search(request: SearchRequest):
         "unread": result.unread,
         # Null unless the results are one per video: the signals that ranked the videos.
         "by_video": result.by_video,
+        "parsed": search_engine.read_query(request.prompt),
     }
 
 

@@ -4,6 +4,7 @@ const avsView = require('../avsView');
 const teamClient = require('../teamClient');
 const dresTask = require('../dresTask');
 const dresVerdicts = require('../dresVerdicts');
+const interactionLog = require('../interactionLog');
 
 let dresState = {
     connected: false,
@@ -59,6 +60,16 @@ const resolveCollectionName = async () => {
     }
 };
 
+const logSubmission = (answer, verdict) => interactionLog.interactions([{
+    action: "submit",
+    at: Date.now(),
+    video_id: answer.mediaItemName,
+    start_ms: answer.start,
+    end_ms: answer.end,
+    text: answer.text,
+    verdict
+}]);
+
 const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record = null}) => {
     if (!dresState.connected || !dresState.evaluationId) {
         return res.status(401).json({error: "Not connected to DRES. Please login first."});
@@ -86,6 +97,7 @@ const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record 
 
         // Without a verdict DRES has not judged it yet
         const status = response.data?.submission || "INDETERMINATE";
+        logSubmission(answer, status);
         const scene = record && {
             scene_id: record.scene_id,
             video_id: record.video_id,
@@ -133,6 +145,7 @@ const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record 
     } catch (error) {
         const dresStatus = error.response?.status || null;
         console.error(`${errorLabel}:`, error.response?.data || error.message);
+        logSubmission(answer, `not taken (${dresStatus || "no answer"})`);
 
         return res.status(400).json({
             error: errorLabel,
@@ -141,6 +154,12 @@ const submitAnswerSet = async (res, answer, {successMessage, errorLabel, record 
             details: error.response?.data?.description || error.message
         });
     }
+};
+
+const loggedIn = () => {
+    dresState.connected = true;
+    dresVerdicts.useLogin(dresState);
+    interactionLog.useLogin(dresState);
 };
 
 exports.connectDres = async (req, res) => {
@@ -182,8 +201,7 @@ exports.connectDres = async (req, res) => {
             dresState.evaluationName = evaluations[0].name;
             console.log(`${requestedName} not found. Defaulting to: ${dresState.evaluationName}`);
             // return with info that we defaulted
-            dresState.connected = true;
-            dresVerdicts.useLogin(dresState);
+            loggedIn();
 
             return res.status(200).json({
                 status: "success",
@@ -197,8 +215,7 @@ exports.connectDres = async (req, res) => {
             return res.status(404).json({error: "No active evaluations found on the DRES server."});
         }
 
-        dresState.connected = true;
-        dresVerdicts.useLogin(dresState);
+        loggedIn();
 
         res.status(200).json({
             status: "success",

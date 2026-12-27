@@ -95,7 +95,9 @@ module.exports = {
             // The part of the text a model did not read, [{signal, stage, text}]
             unread: res.data.unread || null,
             // {signals} when the results are one per video
-            by_video: res.data.by_video || null
+            by_video: res.data.by_video || null,
+            // What the query was read as, for the interaction log
+            parsed: res.data.parsed
         };
     },
 
@@ -218,6 +220,15 @@ module.exports = {
         }));
 
         return {total: countRes.rows[0].total || 0, videos};
+    },
+
+    /** {video_id, frame} of a keyframe, null if there is none with this id. */
+    getKeyframePosition: async (keyframeId) => {
+        const {rows} = await pool.query(
+            `SELECT video_id, frame_number AS frame
+             FROM keyframes
+             WHERE keyframe_id = $1`, [keyframeId]);
+        return rows[0] || null;
     },
 
     getVideoDetails: async (videoId) => {

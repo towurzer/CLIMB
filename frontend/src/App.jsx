@@ -25,6 +25,7 @@ import TeamInbox from "./components/TeamInbox";
 import HintToast from "./components/HintToast";
 import SendHint from "./components/SendHint";
 import {useTeam} from "./useTeam";
+import {frameOf, logAction, useInteractionLog, useLoggedText, useLoggedValue} from "./interactionLog";
 import BackendStatusDot from "./components/BackendStatusDot";
 import {describeDresResult, describeDresError, describeLateVerdict, sameKeyframe} from "./dresSubmission";
 import {withCurrentResult} from "./hints";
@@ -641,8 +642,23 @@ function App() {
         setSearchInput(text);
     }, []);
 
+    // Whatever changed it: a click, a key or the running task
+    useInteractionLog(API_URL);
+    useLoggedValue("task", dresTask?.name || "none");
+    useLoggedValue("dataset", collection || "all");
+    useLoggedValue("taskType", taskMode.toUpperCase());
+    useLoggedValue("sources", sources.join(","));
+    useLoggedValue("byVideo", byVideo ? "on" : "off");
+    useLoggedValue("exclude", excludedVideos.join(",") || "none");
+    useLoggedValue("tab", mode);
+    useLoggedValue("team", team ? team.name : "none");
+    useLoggedValue("avsSession", avsSession?.code || "none");
+    useLoggedValue("teamSubmissions", avsViewMode);
+    useLoggedText("typed", searchInput);
+
     // The last task's results and selection. A submission would count for the new task.
     const clearResults = useCallback(() => {
+        logAction("reset", {value: "new task"});
         startResultSet();
         setResults([]);
         setQuery("");
@@ -857,7 +873,9 @@ function App() {
     // Prev / next clip of an MVK dive: selects that clip, which is then what gets submitted
     const handleStepClip = useCallback((clip, forward) => {
         const landing = landingInClip(recording.scenes, clip.video_id, forward);
-        if (landing) handleShotSelect(landing.scene, landing.keyframe);
+        if (!landing) return;
+        logAction("stepKeyframe", {video_id: clip.video_id, frame: landing.keyframe.frame_number});
+        handleShotSelect(landing.scene, landing.keyframe);
     }, [recording.scenes, handleShotSelect]);
 
     // Sends one segment to DRES and, in AVS, into the session, and logs it. Returns what DRES
@@ -986,11 +1004,13 @@ function App() {
 
     // One of the selected video's best moments, a complete result like the cards
     const handleMomentSelect = useCallback((moment) => {
+        logAction("openMoment", frameOf(moment));
         handleSelect(moment);
         shotView.current?.showKeyframe(moment.video_id, moment.keyframe_id);
     }, [handleSelect]);
 
     const handleStripSelect = useCallback((shot, keyframe) => {
+        logAction("openKeyframe", {video_id: shot.video_id, frame: keyframe.frame_number});
         handleShotSelect(shot, keyframe);
         shotView.current?.showKeyframe(shot.video_id, keyframe.keyframe_id);
     }, [handleShotSelect]);
@@ -999,6 +1019,7 @@ function App() {
         if (!searchHasMore || loading || searchLoadingMore) return;
         setSearchLoadingMore(true);
         const nextPage = searchPage + 1;
+        logAction("loadMore", {value: `page ${nextPage}`});
         try {
             // ask for next page, endpoint depends on search type
             if (similarSource) {
@@ -1030,7 +1051,15 @@ function App() {
         return () => observer.disconnect();
     }, [searchSentinel, resultsPanel, handleLoadMoreSearch, loading, searchLoadingMore, searchHasMore]);
 
+    // A card of the results. Selecting is also how one gets back to a keyframe, which is not a click
+    // on a result.
+    const handleResultSelect = useCallback((result) => {
+        logAction("openResult", frameOf(result));
+        handleSelect(result);
+    }, [handleSelect]);
+
     const handleBrowseSelect = useCallback((result) => {
+        logAction("openKeyframe", frameOf(result));
         setSelectedResult(result);
         setConfirmSubmit(false);
         setSubmitStatus(null);
@@ -1045,6 +1074,7 @@ function App() {
     // shot view's back arrow returns to the results the user came from instead of the video grid.
     const [browseReturnMode, setBrowseReturnMode] = useState(null);
     const handleBrowseAllShots = useCallback((videoId, keyframeId = null, selection = null) => {
+        logAction("openKeyframes", {video_id: videoId});
         // Re-triggering from inside browse keeps the original origin: the user never left it.
         if (mode !== "browse") {
             setBrowseReturnMode(mode);
@@ -1083,6 +1113,7 @@ function App() {
     // A hint opens the fullscreen keyframe browser of its video (for MVK: the dive) with the sent
     // keyframe selected, or nothing selected when only the video was sent.
     const openHint = useCallback(async (hint) => {
+        logAction("openHint", {video_id: hint.video_id, keyframe_id: hint.keyframe_id});
         const selectedBefore = selectedResult;
         const found = await findHintKeyframe(hint);
         setSelectedResult(null);
@@ -1099,6 +1130,7 @@ function App() {
                 const keyframe = (scene.keyframes || []).find(
                     (k) => scene.video_id === videoId && k.frame_number === selectedResult?.frame_number);
                 if (keyframe) {
+                    logAction("openKeyframe", {video_id: videoId, frame: keyframe.frame_number});
                     handleShotSelect(scene, keyframe);
                     return;
                 }
@@ -1267,6 +1299,7 @@ function App() {
                 const hidden = walk && isHidden(avsMarks, walk.start);
                 if (walk && !hidden && walk.at === selectedResult?.keyframe_id) {
                     keyframeWalk.current = null;
+                    logAction("stepKeyframe", frameOf(walk.start));
                     handleSelect(walk.start);
                 }
                 return;
@@ -1348,6 +1381,7 @@ function App() {
                         start: walk?.at === selectedResult.keyframe_id ? walk.start : selectedResult,
                         at: landing.keyframe.keyframe_id,
                     };
+                    logAction("stepKeyframe", {video_id: landing.scene.video_id, frame: landing.keyframe.frame_number});
                     handleShotSelect(landing.scene, landing.keyframe);
                 }
                 return;
@@ -1440,6 +1474,7 @@ function App() {
                 }
                 const pressedOn = selectedResult;
                 const deselect = () => {
+                    if (pressedOn) logAction("closePlayer");
                     // A keyframe clicked while the second press could still come stays selected.
                     setSelectedResult((current) => (current === pressedOn ? null : current));
                     setConfirmSubmit(false);
@@ -1549,7 +1584,10 @@ function App() {
                     openHint(hint);
                 }}
                 onSubmit={submitHint}
-                onDismiss={dismissIncoming}
+                onDismiss={(id) => {
+                    logAction("dismissHint", {video_id: popups.find((hint) => hint.id === id)?.video_id});
+                    dismissIncoming(id);
+                }}
             />
             <DresLoginModal
                 open={dresLoginOpen}
@@ -1661,7 +1699,7 @@ function App() {
                                 <ResultsGrid
                                     results={results}
                                     selectedResult={selectedResult}
-                                    onSelect={handleSelect}
+                                    onSelect={handleResultSelect}
                                     onOpenKeyframes={handleOpenKeyframes}
                                     onExcludeVideo={handleExcludeVideo}
                                     marks={avsMarks}
@@ -1782,7 +1820,10 @@ function App() {
                                     <SendHint
                                         result={selectedResult}
                                         recordingId={recording.recordingId}
-                                        onSend={teamApi.sendHint}
+                                        onSend={(hint) => {
+                                            logAction("sendHint", {...frameOf(selectedResult), note: hint.note});
+                                            return teamApi.sendHint(hint);
+                                        }}
                                     />
                                 )}
                             </div>

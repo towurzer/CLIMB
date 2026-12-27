@@ -3,6 +3,7 @@ import {NO_MARKS} from "../avsView";
 import {sceneKey} from "../sceneKey";
 import {scrollWithin} from "../scrollWithin";
 import {formatTimecode} from "../timecode";
+import {seenAs} from "../interactionLog";
 
 /** Where in the selected video the search fits best, best first. A click selects that keyframe. */
 function BestMoments({moments, currentKeyframeId, onSelect, marks = NO_MARKS}) {
@@ -29,6 +30,7 @@ function BestMoments({moments, currentKeyframeId, onSelect, marks = NO_MARKS}) {
                         <button
                             key={moment.keyframe_id}
                             type="button"
+                            {...seenAs(moment.video_id, moment.frame_number)}
                             ref={moment.keyframe_id === currentKeyframeId ? activeRef : null}
                             className={`best-moment${moment.keyframe_id === currentKeyframeId ? " active" : ""}${submitted ? " submitted" : ""}`}
                             onClick={() => onSelect(moment)}

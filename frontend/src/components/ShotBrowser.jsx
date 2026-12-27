@@ -4,6 +4,7 @@ import {sceneKey} from "../sceneKey";
 import {scrollWithin} from "../scrollWithin";
 import {formatTimecode} from "../timecode";
 import {clipLabel} from "../useRecording";
+import {seenAs} from "../interactionLog";
 
 /** Every keyframe of the selected video's recording: all clips of an MVK dive, in order. */
 function ShotBrowser({
@@ -63,6 +64,7 @@ function ShotBrowser({
                             <div
                                 key={keyframe.keyframe_id}
                                 ref={isActive ? activeRef : null}
+                                {...seenAs(shot.video_id, keyframe.frame_number)}
                                 className={`shot-thumb ${i === 0 ? "scene-start" : ""} ${clipStart && i === 0 ? "clip-start" : ""} ${otherClip ? "other-clip" : ""} ${isActive ? "active" : ""} ${submitted ? "submitted" : ""} ${covered ? "covered" : ""} ${teamHit ? "team-hit" : ""}`}
                                 onClick={() => onSelectShot(shot, keyframe)}
                                 title={`${multiClip ? `Clip ${shot.video_id}, ` : ""}Scene ${shot.shot_index}, keyframe ${keyframe.kf_index} — ${formatTimecode(keyframe.keyframe_time_ms)}`}

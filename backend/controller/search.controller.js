@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const queries = require('../models/queries');
 const avsView = require('../avsView');
 const cache = require('../cache');
+const interactionLog = require('../interactionLog');
 
 // How deep a result set is fetched and cached. Paging then costs a Redis read instead of another search.
 // 500 scenes is ~10 pages of 48
@@ -15,7 +16,8 @@ const CACHE_TTL_SECONDS = parseInt(process.env.SEARCH_CACHE_TTL_SECONDS || '300'
 // v5 adds filters (each text:/said:/tag:/video: requirement and how many videos met it)
 // v6 adds widen (the next depth of a sequence's background search)
 // v7 adds unread (the part of the text a model did not read) and by_video
-const CACHE_VERSION = 'v7';
+// v8 adds parsed (what the query was read as)
+const CACHE_VERSION = 'v8';
 
 const cacheKey = (kind, parts) =>
     `search:${CACHE_VERSION}:${kind}:${crypto.createHash('sha1').update(JSON.stringify(parts)).digest('hex')}`;
@@ -74,6 +76,13 @@ const parseTextSearch = (req) => ({
     byVideo: req.query.by_video === '1'
 });
 
+// The request as the interaction log keeps it
+const loggedQuery = (req, search) => ({
+    ...search,
+    avs_session: req.query.avs_session || null,
+    avs_mode: req.query.avs_mode || null
+});
+
 const textSearchKey = (q, {exclude, sources, collection, byVideo}) =>
     [q, exclude, sources, collection, byVideo];
 
@@ -82,6 +91,7 @@ exports.searchVideos = async (req, res) => {
         const {q} = req.query;
         if (!q) return res.status(400).json({error: "Query parameter 'q' is required"});
 
+        const at = Date.now();
         const {page, perPage, offset} = parsePaging(req);
         // Which sources to search. Absent means all of them, which is also what the UI sends when
         // every checkbox is ticked.
@@ -97,6 +107,12 @@ exports.searchVideos = async (req, res) => {
 
         console.log(`search q=${JSON.stringify(q)} page=${page} ${cached ? '(cached)' : '(fresh)'} ` +
             `-> ${pageResults.length}/${filtered.length}`);
+        // Further pages are of the list that is logged already
+        if (page === 1 && !offset) {
+            interactionLog.textSearch({
+                at, query: loggedQuery(req, {q, ...search}), payload, results: filtered, isNew: true
+            });
+        }
 
         res.status(200).json({
             query: q,
@@ -131,6 +147,7 @@ exports.widenSearch = async (req, res) => {
     try {
         const {q, client} = req.query;
         if (!q) return res.status(400).json({error: "Query parameter 'q' is required"});
+        const at = Date.now();
 
         const search = parseTextSearch(req);
         const {exclude, sources, collection} = search;
@@ -155,11 +172,17 @@ exports.widenSearch = async (req, res) => {
         payload.results.push(...fresh);
         payload.widen = {depth, next_depth: rung.next_depth};
         await cache.set(key, payload, CACHE_TTL_SECONDS);
+        const filtered = applyAvsFilter(payload.results, req);
 
         console.log(`widen q=${JSON.stringify(q)} depth=${depth} -> +${fresh.length}/${payload.results.length}`);
+        if (fresh.length) {
+            interactionLog.textSearch({
+                at, query: loggedQuery(req, {q, ...search, depth}), payload, results: filtered, isNew: false
+            });
+        }
         res.status(200).json({
             added: fresh.length,
-            total: applyAvsFilter(payload.results, req).length,
+            total: filtered.length,
             depth,
             next_depth: rung.next_depth
         });
@@ -193,6 +216,7 @@ exports.findSimilar = async (req, res) => {
             return res.status(400).json({error: 'keyframe_id must be an integer'});
         }
 
+        const at = Date.now();
         const {page, perPage} = parsePaging(req);
         const exclude = (req.query.exclude || '').split(',').map((v) => v.trim()).filter(Boolean);
 
@@ -202,6 +226,11 @@ exports.findSimilar = async (req, res) => {
 
         const filtered = applyAvsFilter(payload.results, req);
         const {page: pageResults, hasMore} = paginate(filtered, page, perPage);
+        if (page === 1) {
+            interactionLog.similarSearch({
+                at, query: loggedQuery(req, {keyframe_id: keyframeId, exclude, collection}), results: filtered
+            });
+        }
 
         res.status(200).json({
             source_keyframe: keyframeId,

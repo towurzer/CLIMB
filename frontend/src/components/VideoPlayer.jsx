@@ -1,5 +1,11 @@
 import {useRef, useEffect, useState} from "react";
 import {formatTimecode, keyframeMs} from "../timecode";
+import {logAction} from "../interactionLog";
+
+// Dragging the seek bar is one seek: the last position within this time
+const SEEK_PAUSE_MS = 400;
+// How far a jump may land from the preview's start to count as the player's own (the loop)
+const OWN_JUMP_SEC = 0.2;
 
 function VideoPlayer({result, previousClip = null, nextClip = null, clipName, onStepClip}) {
     const videoRef = useRef(null);
@@ -15,6 +21,19 @@ function VideoPlayer({result, previousClip = null, nextClip = null, clipName, on
     // Played to the end of the clip (only possible with the loop off). The next clip of the
     // recording is offered, never loaded on its own: switching clips changes what is submitted.
     const [ended, setEnded] = useState(false);
+
+    const seekTimer = useRef(null);
+    const isRestarting = useRef(false); // the loop starts over at the end of the file
+    const position = () => ({
+        video_id: result.video_id,
+        frame: Math.round(videoRef.current.currentTime * (result.fps || 25)),
+    });
+    const logSeek = () => {
+        if (Math.abs(videoRef.current.currentTime - startSec) < OWN_JUMP_SEC) return;
+        const [there, at] = [position(), Date.now()];
+        clearTimeout(seekTimer.current);
+        seekTimer.current = setTimeout(() => logAction("seek", there, at), SEEK_PAUSE_MS);
+    };
 
     const explainLoadError = async () => {
         try {
@@ -72,11 +91,18 @@ function VideoPlayer({result, previousClip = null, nextClip = null, clipName, on
                         // A segment within 5 s of the clip's end reaches the end before endSec
                         const video = videoRef.current;
                         if (!loopSegment || !video) return setEnded(true);
+                        isRestarting.current = true;
                         video.currentTime = startSec;
                         video.play().catch(() => {
                         });
                     }}
-                    onPlay={() => setEnded(false)}
+                    onPlay={() => {
+                        setEnded(false);
+                        if (!isRestarting.current) logAction("play", position());
+                        isRestarting.current = false;
+                    }}
+                    onPause={(e) => !e.currentTarget.ended && logAction("pause", position())}
+                    onSeeked={logSeek}
                 >
                     {/* A failed <source> fires error on itself, not on the <video> */}
                     <source src={videoUrl} type="video/mp4" onError={explainLoadError}/>
@@ -105,7 +131,10 @@ function VideoPlayer({result, previousClip = null, nextClip = null, clipName, on
                     <input
                         type="checkbox"
                         checked={loopSegment}
-                        onChange={(e) => setLoopSegment(e.target.checked)}
+                        onChange={(e) => {
+                            logAction("loop", {value: e.target.checked ? "on" : "off"});
+                            setLoopSegment(e.target.checked);
+                        }}
                     />
                     Loop segment
                 </label>
