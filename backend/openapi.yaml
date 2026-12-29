@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Video Retrieval API",
-    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.\n\nv2.6.0: GET /climb/search/moments/{video_id} answers where in one video a query fits best. `by_video=1` on a search of a small collection answers with one result per video. A search says in `unread` what a model left out of a text that was too long for it, and each clip of a recording names its `twins`, the same file under another id.\n\nv2.7.0: GET /climb/dres/verdicts answers what became of submissions DRES had not judged when it took them, by the `verdict_id` of the submission's answer. The scenes of a video name its `collection`.\n\nv2.8.0: /climb/log takes what the operator does in the frontend for the interaction log, and says how much of it was written and sent to DRES.",
-    "version": "2.8.0"
+    "description": "API specification for the CLIMB backend, a Video Browser allowing for searching, browsing, and DRES integration (known-item, VQA text answer, and collaborative Ad-hoc Video Search submissions).\n\nv2.0.0: results are scenes, not keyframes. `shot_id` is replaced by `scene_id` (the master shot) plus `keyframe_id` (the frame shown). Thumbnails are served from /thumbs and /kf, videos from /videos, all derived from (video_id, shot_index, kf_index). Find-similar moved to /climb/search/similar/{keyframe_id}.\n\nv2.1.0: AVS session bookkeeping moved out of this backend into a separate service (`climb-avs-service`), so teammates running their own local stacks share one exclusion list. Every AVS route can now answer **503** when that service is unreachable, which is deliberately distinct from 404: 404 means the session is gone, 503 means we cannot tell. Snapshots carry a `collab` field, and /climb/health reports `avs_collab`. Search and DRES submission never depend on the service; search filters a local mirror. With `AVS_SESSION_SERVICE_URL` unset the store stays in-process and 503 never occurs.\n\nv2.2.0: `collection` restricts a search to V3C, MVK or LHE. Query requirements (text:, said:/spoken:, tag:, video:) combine at video level, and the response reports each in `filters`. Videos are served from the source collections.\n\nv2.5.0: a sequence query (`A >> B`) grows after its first response: GET /climb/search/widen appends what a deeper search finds behind the cached results, and `offset` pages by position so a short last page cannot skip what landed behind it. Nothing already returned changes position.\n\nv2.6.0: GET /climb/search/moments/{video_id} answers where in one video a query fits best. `by_video=1` on a search of a small collection answers with one result per video. A search says in `unread` what a model left out of a text that was too long for it, and each clip of a recording names its `twins`, the same file under another id.\n\nv2.7.0: GET /climb/dres/verdicts answers what became of submissions DRES had not judged when it took them, by the `verdict_id` of the submission's answer. The scenes of a video name its `collection`.\n\nv2.8.0: /climb/log takes what the operator does in the frontend for the interaction log, and says how much of it was written and sent to DRES.\n\nv2.9.0: /climb/ai-picks lets an AI look through the results for a description and names the frames that are most likely from the scene. Off unless CLIMB_AI_PICKS names one.",
+    "version": "2.9.0"
   },
   "servers": [
     {
@@ -1627,6 +1627,218 @@
           }
         }
       }
+    },
+    "/climb/ai-picks": {
+      "get": {
+        "summary": "Whether AI picks are on",
+        "operationId": "aiPicksState",
+        "description": "CLIMB_AI_PICKS in .env.",
+        "responses": {
+          "200": {
+            "description": "The state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "enabled"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Check the results for a description",
+        "operationId": "startAiPicks",
+        "description": "Searches for the text and lets the AI that CLIMB_AI_PICKS names look through the frames. Answers at once, GET /climb/ai-picks/{id} says how far it is. The same text with the same dataset and sources is not checked twice: the answer is the check that runs or is done. A new text stops the one before it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "collection": {
+                    "type": "string",
+                    "enum": [
+                      "V3C",
+                      "MVK",
+                      "LHE"
+                    ],
+                    "description": "All datasets if left out"
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The signals of the search, as in /climb/search"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPicksRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "AI picks are off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "sharp is not installed, the media folder is not there, or the AI cannot be asked: `error` says which",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/climb/ai-picks/{id}": {
+      "get": {
+        "summary": "How far a check is, and its picks",
+        "operationId": "getAiPicks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `id` of the check"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPicksRun"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such check. They are kept in memory, the last 50.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/climb/ai-picks/{id}/stop": {
+      "post": {
+        "summary": "Stop a check",
+        "operationId": "stopAiPicks",
+        "description": "One that is over stays as it is.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `id` of the check"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPicksRun"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2422,6 +2634,132 @@
               "online",
               "offline"
             ]
+          }
+        }
+      },
+      "AiPicksRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "collection",
+          "state",
+          "frames",
+          "checked",
+          "picks",
+          "note",
+          "error",
+          "started",
+          "seconds",
+          "limit"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The same text, dataset and sources have the same id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "V3C",
+              "MVK",
+              "LHE",
+              null
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "searching",
+              "looking",
+              "comparing",
+              "done",
+              "failed",
+              "stopped"
+            ],
+            "description": "searching: the frames come from the search. looking: a fast model scores all of them. comparing: a larger one compares the best ones with the text."
+          },
+          "frames": {
+            "type": "integer",
+            "description": "How many frames are looked at, 0 until the search has answered"
+          },
+          "checked": {
+            "type": "integer"
+          },
+          "picks": {
+            "type": "array",
+            "description": "Best first, one per video, in LHE one per moment. Filled when the state is done.",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SearchResult"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "certainty",
+                    "search_rank"
+                  ],
+                  "properties": {
+                    "certainty": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100,
+                      "description": "How sure the AI is, in percent"
+                    },
+                    "search_rank": {
+                      "type": "integer",
+                      "description": "The place of the frame in the search"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Says how many frames could not be checked, when some could not"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why it failed"
+          },
+          "started": {
+            "type": "integer",
+            "description": "UNIX time in ms"
+          },
+          "seconds": {
+            "type": "number",
+            "nullable": true,
+            "description": "How long it took, null while it runs"
+          },
+          "limit": {
+            "type": "object",
+            "nullable": true,
+            "description": "How much of the AI's plan is used, null without one, as of its last answer",
+            "properties": {
+              "five_hour": {
+                "type": "number",
+                "nullable": true,
+                "description": "0 to 1"
+              },
+              "week": {
+                "type": "number",
+                "nullable": true,
+                "description": "0 to 1"
+              },
+              "resets_at": {
+                "type": "integer",
+                "nullable": true,
+                "description": "UNIX time in ms"
+              }
+            }
           }
         }
       }

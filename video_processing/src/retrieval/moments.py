@@ -195,6 +195,30 @@ def rank_recordings(frames, similarities, spacing, top_frames) -> tuple:
     return ranked, twins_at
 
 
+def best_per_window(frames, similarities, window_ms) -> list:
+    """
+    The best keyframe of every `window_ms` of every recording, best first, as FusedResults; of twins
+    only the first recording by name. Scored like rank_recordings: z-scores over all of `frames`.
+    """
+    total = sum(standardised(values) for values in similarities.values())
+    each = {name: _ranks(values) for name, values in similarities.items()}
+    twins = twins_of(frames, similarities)
+    best = []
+    for index, (start, end) in enumerate(frames.spans()):
+        if any(name < frames.recordings[index] for name in twins[index]):
+            continue
+        window = frames.at_ms[start:end] // window_ms
+        order = np.lexsort((-total[start:end], window))
+        _, first = np.unique(window[order], return_index=True)
+        best.append(start + order[first])
+    best = np.concatenate(best) if best else np.array([], dtype=int)
+    best = best[np.argsort(-total[best], kind="stable")]
+    return [FusedResult(keyframe_id=int(frames.keyframe_ids[i]), scene_id=int(frames.scene_ids[i]),
+                        score=_share(total[i], total[best[0]]),
+                        signals={name: int(ranks[i]) for name, ranks in each.items()})
+            for i in best]
+
+
 def _of_recordings(frames, values, top_frames) -> np.ndarray:
     return np.array([np.sort(values[a:b])[-top_frames:].mean() for a, b in frames.spans()])
 

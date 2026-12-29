@@ -76,13 +76,16 @@ module.exports = {
      * Returns the whole payload rather than a bare array because `temporal` describes the result
      * set, not any one row, and it has to survive the controller's cache along with it.
      */
-    searchByText: async (queryText, exclude = [], depth = 500, sources = [], collection = null, byVideo = false) => {
+    searchByText: async (queryText, exclude = [], depth = 500, sources = [], collection = null, byVideo = false,
+                         windowMs = null) => {
         const res = await axios.post(`${SEARCH_ENGINE_URL}/api/search`, {
             prompt: queryText,
             exclude,
             top_k: depth,
             collection,
             by_video: byVideo,
+            // The best frame of every so many ms, for the AI picks
+            ...(windowMs ? {window_ms: windowMs} : {}),
             // Empty means "every source"; the worker treats null and [] the same way.
             ...(sources.length ? {sources} : {})
         });

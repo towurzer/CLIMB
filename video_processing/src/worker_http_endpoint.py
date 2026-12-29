@@ -61,6 +61,8 @@ class SearchRequest(BaseModel):
     sources: list | None = None
     # One result per video instead of one per keyframe, for a dataset small enough to score whole.
     by_video: bool = False
+    # The best keyframe of every this many milliseconds of a video, for the same datasets.
+    window_ms: int | None = None
 
 
 @app.get("/api/health")
@@ -90,7 +92,7 @@ def do_search(request: SearchRequest):
     result = search_engine.search(
         request.prompt, exclude=request.exclude, top_k=request.top_k,
         collection=request.collection, weights=request.weights, depth=request.depth,
-        sources=request.sources, by_video=request.by_video,
+        sources=request.sources, by_video=request.by_video, window_ms=request.window_ms,
     )
     return {
         "results": result.results,

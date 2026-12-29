@@ -54,6 +54,9 @@ const ACTIONS = {
     results: ["Browsing", "BROWSING", "rankedList", given],
     loadMore: ["Browsing", "BROWSING", "rankedList", ({value}) => `loadMore ${value}`],
     openResult: ["Browsing", "BROWSING", "rankedList", doing("open")],
+    // The frames the AI picked out of the results (aiPicks.js): what became of the check, and which one was opened
+    aiPicks: ["Other", "OTHER", "aiPicks", given],
+    openAiPick: ["Browsing", "BROWSING", "aiPicks", doing("open")],
     videos: ["Browsing", "BROWSING", "exploration", given],
     videoFilter: ["Browsing", "FILTER", "videoId", given],
     byVideo: ["Browsing", "BROWSING", "toolLayout", ({value}) => `one card per video ${value}`],

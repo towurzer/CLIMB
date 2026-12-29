@@ -20,6 +20,8 @@ import DresLoginModal from "./components/DresLoginModal";
 import DresTaskBar from "./components/DresTaskBar";
 import {useDresTask} from "./useDresTask";
 import {useLateVerdicts} from "./useLateVerdicts";
+import AiPicks from "./components/AiPicks";
+import {describedIn, useAiPicks} from "./useAiPicks";
 import TeamLoginModal from "./components/TeamLoginModal";
 import TeamInbox from "./components/TeamInbox";
 import HintToast from "./components/HintToast";
@@ -620,6 +622,17 @@ function App() {
     const [taskAutoFill, setTaskAutoFill] = useState(
         () => localStorage.getItem(TASK_AUTO_FILL_KEY) !== "off");
     const seenTask = useRef(null); // id of the last task, kept between tasks
+
+    // What the AI finds likely for the search on screen, without the videos the operator has excluded
+    const aiSearch = useMemo(() => {
+        const text = similarSource || isAvs || query.includes(">>") ? "" : describedIn(query);
+        return text ? {text, collection} : null;
+    }, [query, collection, similarSource, isAvs]);
+    const ai = useAiPicks(API_URL, aiSearch, dresTask);
+    const aiPicks = useMemo(() => (ai.run?.picks || [])
+        .filter((pick) => !excludedVideos.includes(pick.video_id) && !excludedVideos.includes(pick.recording_id))
+        .slice(0, ai.shown), [ai.run, ai.shown, excludedVideos]);
+    const lastAiPick = useRef(null);
     const filledText = useRef(""); // what the task last put into the search bar
 
     // Dataset, KIS / AVS and the search bar as the task says. Searches nothing by itself.
@@ -1007,6 +1020,13 @@ function App() {
         logAction("openMoment", frameOf(moment));
         handleSelect(moment);
         shotView.current?.showKeyframe(moment.video_id, moment.keyframe_id);
+    }, [handleSelect]);
+
+    // One of the AI picks, a complete result like the cards
+    const handleAiPickSelect = useCallback((pick) => {
+        logAction("openAiPick", frameOf(pick));
+        lastAiPick.current = pick.keyframe_id;
+        handleSelect(pick);
     }, [handleSelect]);
 
     const handleStripSelect = useCallback((shot, keyframe) => {
@@ -1403,6 +1423,17 @@ function App() {
                 return;
             }
 
+            if (letter === "p") {
+                // Only over the results, where the row is
+                const pick = mode === "search"
+                    && nextMoment(aiPicks, selectedResult?.keyframe_id, lastAiPick.current, e.shiftKey);
+                if (pick) {
+                    e.target.closest("button")?.blur();
+                    handleAiPickSelect(pick);
+                }
+                return;
+            }
+
             if (letter === "l") {
                 document.querySelector(".loop-toggle input")?.click();
                 return;
@@ -1653,6 +1684,16 @@ function App() {
             )}
 
             <div className="main-content">
+                <div className="results-column">
+                {mode === "search" && (
+                    <AiPicks
+                        ai={ai}
+                        picks={aiPicks}
+                        selectedKeyframeId={selectedResult?.keyframe_id ?? null}
+                        onSelect={handleAiPickSelect}
+                        onCheckSearch={aiSearch ? () => ai.check(aiSearch.text, aiSearch.collection) : null}
+                    />
+                )}
                 <div
                     className="results-panel"
                     ref={setResultsPanel}
@@ -1693,7 +1734,7 @@ function App() {
                                             <span className="results-hidden-note"> · {hiddenResultCount} submitted hidden</span>
                                         )}
                                         </span>
-                                        <span className="shortcuts-hint">Arrows move{searchTemporal ? " · Shift+arrows stage" : ""} · A D keyframe · Shift+A D best moment{canSearchByVideo(collection, taskMode) ? " · B by video" : ""} · F all keyframes · C similar · Ctrl+0 dataset · Ctrl+1-{sourcesFor(collection).length} signals · Ctrl+Enter submit · Backspace exclude · T team · V answer · Space hold or play · L loop · Ctrl+Home End set time · Esc deselect · Tab search</span>
+                                        <span className="shortcuts-hint">Arrows move{searchTemporal ? " · Shift+arrows stage" : ""} · A D keyframe · Shift+A D best moment{ai.enabled ? " · P AI pick" : ""}{canSearchByVideo(collection, taskMode) ? " · B by video" : ""} · F all keyframes · C similar · Ctrl+0 dataset · Ctrl+1-{sourcesFor(collection).length} signals · Ctrl+Enter submit · Backspace exclude · T team · V answer · Space hold or play · L loop · Ctrl+Home End set time · Esc deselect · Tab search</span>
                                     </div>
                                 )}
                                 <ResultsGrid
@@ -1725,6 +1766,7 @@ function App() {
                                 focusKeyframeId={browseFocusKeyframeId}
                             />
                         )}
+                </div>
                 </div>
                 {/* right pannel , if nothing selected then dyplaying nothing */}
                 <div className="player-panel">

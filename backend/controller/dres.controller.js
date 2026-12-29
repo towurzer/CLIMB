@@ -327,6 +327,7 @@ exports.currentTask = async (req, res) => {
                 id: `${evaluationId}/${state.taskId}`,
                 ...details,
                 text: dresTask.latestText(hints, HOLD_BACK_TEXT ? state.timeElapsed : Infinity),
+                time_elapsed: state.timeElapsed,
                 time_left: state.timeLeft
             }
         });

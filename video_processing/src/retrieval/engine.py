@@ -490,10 +490,12 @@ class SearchEngine:
     @_foreground
     @_own_connection
     def search(self, conn, query: str, exclude=None, top_k=None, collection=None,
-               weights=None, depth=None, sources=None, by_video=False) -> SearchResult:
+               weights=None, depth=None, sources=None, by_video=False,
+               window_ms=None) -> SearchResult:
         """
-        `by_video` answers with one result per video instead (see _search_by_video), for a query and
-        a collection that can be ranked that way; any other is searched as usual.
+        `by_video` answers with one result per video instead (see _search_by_video), `window_ms` with
+        the best keyframe of every so many milliseconds of a video, for a query and a collection that
+        can be ranked that way; any other is searched as usual.
         """
         conf = self.conf
         parsed = self._parse(query)
@@ -514,9 +516,11 @@ class SearchEngine:
             return result
 
         # With `video:` the videos are chosen already, and a text without words cannot rank any.
-        if (by_video and scope.small_collection and parsed.stages[0].has_free_text
+        if ((by_video or window_ms) and scope.small_collection and parsed.stages[0].has_free_text
                 and scope.only is None and self._moment_signals(scope.collection, allowed)):
-            result = self._search_by_video(conn, parsed.stages[0], scope, top_k, allowed)
+            result = (self._search_by_video(conn, parsed.stages[0], scope, top_k, allowed) if by_video
+                      else self._search_by_window(conn, parsed.stages[0], scope, top_k, allowed,
+                                                  window_ms))
             result.unread = unread
             return result
 
@@ -597,6 +601,23 @@ class SearchEngine:
             result["twins"] = twins.get(result["keyframe_id"], [])
         return SearchResult(results=results, timings=timings, signals_used=names,
                             filters=filters or None, by_video={"signals": names})
+
+    def _search_by_window(self, conn, stage, scope, top_k, allowed, window_ms) -> SearchResult:
+        """
+        The best keyframe of every `window_ms` of a small collection, best first. For the AI picks: of
+        the frames of one LHE operation that look alike the AI needs to see one, not twenty.
+        """
+        timings = {}
+        scope, filters = self._apply_filters(conn, stage, scope)
+        ranked, names = [], []
+        if scope.only != ():
+            frames, similarities = self._score_frames(
+                conn, stage.free_text, scope, self._moment_signals(scope.collection, allowed), timings)
+            names = list(similarities)
+            if names:
+                ranked = moments.best_per_window(frames, similarities, window_ms)
+        return SearchResult(results=self._enrich(conn, ranked[:top_k]), timings=timings,
+                            signals_used=names, filters=filters or None)
 
     @_foreground
     @_own_connection

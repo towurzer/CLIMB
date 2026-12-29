@@ -7,6 +7,7 @@ require('dotenv').config();
 const {SEARCH_ENGINE_URL} = require('./serviceUrls');
 const avsClient = require('./avsSessionClient');
 const interactionLog = require('./interactionLog');
+const aiPicks = require('./aiPicks');
 const {sourceVideoPath, unreachableVideoDirs} = require('./datasets');
 
 const searchRoutes = require('./routes/search.routes');
@@ -15,6 +16,7 @@ const dresRoutes = require('./routes/dres.routes');
 const avsRoutes = require('./routes/avs.routes');
 const teamRoutes = require('./routes/team.routes');
 const logRoutes = require('./routes/log.routes');
+const aiRoutes = require('./routes/ai.routes');
 
 const app = express();
 const PORT = process.env.BACKEND_PORT || 8000;
@@ -87,6 +89,7 @@ app.use('/climb/dres', dresRoutes);
 app.use('/climb/avs', avsRoutes);
 app.use('/climb/team', teamRoutes);
 app.use('/climb/log', logRoutes);
+app.use('/climb/ai-picks', aiRoutes);
 
 // Media roots. CLIMB_MEDIA_DIR is where the pipeline writes; at full V3C scale that is the
 // external SSD rather than anywhere inside the repo. Videos are not in there, they are played from
@@ -114,5 +117,6 @@ app.get('/videos/:file', (req, res) => {
 app.listen(PORT, () => {
     console.log(`Video Retrieval API running on http://localhost:${PORT}`);
     console.log(`Interaction log: ${interactionLog.describe()}`);
+    aiPicks.describe().then((state) => console.log(`AI picks: ${state}`));
     for (const problem of unreachableVideoDirs()) console.warn(`Videos will not play: ${problem}`);
 });

@@ -155,3 +155,19 @@ def test_chars_read_stops_at_a_word(text, tokens, read):
 
 def test_a_word_longer_than_the_limit_is_not_read():
     assert visual_models.chars_read(_Tokenizer(), "abcdefghijklmnopqrst", 3) == 0
+
+
+def test_the_best_keyframe_of_every_window():
+    # a: 0-20 s holds 100 and 101, 20-40 s holds 102, 40-60 s nothing, 60-80 s holds 103
+    frames = _frames(("a", [0, 19_999, 20_000, 60_000]), ("b", [5_000, 6_000]))
+    similarities = {"visual": np.array([0.1, 0.5, 0.2, 0.9, 0.3, 0.4])}
+    ranked = moments.best_per_window(frames, similarities, 20_000)
+    assert [r.keyframe_id for r in ranked] == [103, 101, 105, 102]
+    assert ranked[0].score == 1.0 and ranked[0].signals == {"visual": 1}
+
+
+def test_windows_leave_out_the_second_copy_of_a_video():
+    times = [0, 30_000, 60_000]
+    frames = _frames(("x1", times), ("x2", times))
+    similarities = {"visual": np.array([0.1, 0.9, 0.3, 0.1, 0.9, 0.3])}
+    assert [r.keyframe_id for r in moments.best_per_window(frames, similarities, 20_000)] == [101, 102, 100]

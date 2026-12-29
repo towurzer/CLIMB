@@ -2,7 +2,7 @@ import {useEffect, useState} from "react";
 
 const POLL_MS = 2000;
 
-/** The task running on DRES: {id, name, dataset, kind, text, time_left}, null between tasks. */
+/** The task running on DRES: {id, name, dataset, kind, text, time_elapsed, time_left}, null between tasks. */
 export function useDresTask(apiUrl, connected) {
     const [current, setCurrent] = useState({task: null, error: null});
 

@@ -180,6 +180,39 @@ deeper in the background (`Searching deeper · 8000` in the corner of the result
 last card. Nothing already on screen moves, so the card you were about to click is still the card you click. A new
 query stops the digging, and how it works is in [1.9](#19-how-searching-actually-works).
 
+#### AI picks
+
+Off until `CLIMB_AI_PICKS` in `.env` names an AI, one on your own machine for example (setup in [2.8](#28-ai-picks)).
+With it on, the AI goes through the results while you do, and a line above them says how far it is. Once it is through,
+the line opens into a row with the frames it finds most likely, best first, each with a percentage. The results
+themselves stay as they are.
+
+1. Search with the **whole** task text. From 15 words on the check starts by itself: at once in MVK and LHE, in V3C only
+   after the first minute of the task, since you find most of those yourself. "Start now" if you cannot wait. When DRES
+   shows more text, search again with all of it.
+2. Search on with your own words in the meantime. Short searches start nothing and leave the picks alone.
+3. P opens the best pick in the player, P again the next one, Shift+P goes back. Check it, submit it yourself. The AI
+   never submits anything, it only has opinions.
+4. A purple frame means 50% or more. "Nothing convincing" means none got there. The row still shows the best of them, and
+   in LHE the first one is worth a look anyway: the AI is a pessimist there and has put the right scene first with 14%.
+5. It can also miss what is on your page 1. It is a second opinion, not a replacement for looking.
+
+How many picks you see (3, 5, 10 or 20) is up to you, and so is "Auto: off", then only "Check my search" starts a check.
+The same text is never checked twice, so going back to it costs nothing. The next task clears the row, and it is only on
+your screen: your teammates have their own AI or none.
+
+Is it any good? The right scene came first this often, with the whole text of the task:
+
+| | search | AI picks | how long |
+|---|---|---|---|
+| V3C (VBS tasks of the last years) | 29% | 59% | about 30 s |
+| MVK (descriptions written by people) | 7% | 28% | about 25 s |
+| LHE | 3% | 39%, among the first three 65% | about 70 s |
+
+Three buts. These are the numbers of a large commercial model, not of the Qwen in the setup: another model, other
+numbers. 30 of the 31 LHE texts were written by an AI too, looking at the clip, so real ones will do worse. And with a
+handful of typed words it gains next to nothing in any dataset, which is why it wants 15.
+
 ### The sidebar
 
 If you click on a card it opens up a sidebar, from top to bottom:
@@ -218,6 +251,7 @@ And since nobody wins a competition by aiming a mouse, all of it works from the 
 | Shift+arrow | On a sequence (`A >> B`): through the stages of the chain. ↑ the first one, ← the previous, → and ↓ the next, round and round |
 | A / D | Previous / next keyframe on the band under the player. If that walks you off the grid, the arrows carry on from the card you left |
 | Shift+A / Shift+D | Previous / next best moment of the selected video, round and round. After a walk with A and D it carries on from the moment you left |
+| P / Shift+P | The next / previous AI pick, if you have them on |
 | Ctrl+arrow | Back to the keyframe you were on before A and D. If it is gone, because you excluded its video or searched for something else, nothing happens |
 | Home / End | The first card / the last one loaded so far |
 | Ctrl+1, 2, 3 ... | Flip a signal, the number is on its tickbox. Ctrl+0 goes to the next dataset. In the search box they only change the setting, Enter then searches |
@@ -394,6 +428,13 @@ The organizers would like to know how you search. `file` (the default) writes yo
 CLIMB_INTERACTION_LOG=dres
 ```
 
+An AI as a second pair of eyes on the results. Off unless you name one, and only for the machine with this `.env` (2.8):
+
+```text:
+CLIMB_AI_PICKS=local
+CLIMB_AI_MODEL=qwen3-vl:8b-instruct
+```
+
 And one for where the source collections live (the videos, their scene files and info JSONs). The pipeline reads
 from it and the backend plays videos out of it, see "The source collections" below:
 
@@ -427,6 +468,8 @@ backend/
     avsView.js              # a session as one operator sees it: my submissions, my teammates'
     dresVerdicts.js         # asks DRES what the judges made of a submission it took without a verdict
     interactionLog.js       # writes down every search and click, and sends them to DRES if you let it
+    aiPicks.js              # lets an AI look through the results for a task's text, off by default
+    ai/                     # which AI that is: index.js reads the settings, sources/ has a file for each
     teamClient.js           # this stack's team membership, held like the DRES login
     serviceUrls.js          # resolves the backend / search engine / avs service base urls from env
     datasets.js             # finds a source video to play, from datasets.json
@@ -465,6 +508,7 @@ frontend/
         App.css             # Styles
         main.jsx            # React entry point
         dresSubmission.js   # formatting of DRES submission results
+        useAiPicks.js       # when a search is worth a check by the AI, and how far it is
         useLateVerdicts.js  # verdicts that come after the submission, for the log and the result box
         timecode.js         # timecode <-> ms <-> frame conversion
         sceneKey.js         # one canonical scene identity for grid, browser and AVS
@@ -489,6 +533,7 @@ frontend/
             TeamInbox.jsx   # every hint of the team
             HintToast.jsx   # a teammate's hint: red popup and screen frame until dealt with
             SendHint.jsx    # send the selected video to the team
+            AiPicks.jsx     # the row of frames the AI finds likely
             DresLoginModal.jsx # DRES login popup
             BackendStatusDot.jsx # backend liveness circle in the header
 
@@ -1264,6 +1309,33 @@ plain word matching, because what OCR is uniquely good at is exact strings: if y
 "Dupont", that is not a hint, that is an answer. Trigram matching covers the misreadings ("B0ULANGERIE" still scores
 0.73 against the right sign), and searching for text you have actually seen is what the `text:"..."` prefix is for.
 
+**MVK and LHE carry two captions per keyframe.** The first ones come from the 4B with the prompt in `config.py`, like
+all of V3C. That prompt asks for "objects, people and setting", which is fine for holiday videos and less so for 75
+recordings of the same operation. So both datasets were captioned again with **Qwen3-VL-8B**, MVK with the same prompt
+and LHE with one of its own:
+
+> A frame from inside the abdomen during keyhole surgery on the uterus, the tubes or the ovaries. Thousands of frames look
+> alike, so write down the details that identify this one, in two or three short sentences. Say which instruments are in
+> the picture, the colour and shape of their tips and shafts, the lettering printed on them, the side they come from and
+> what they do. Say which organs or tissue are in the picture, their colour, shape and surface, and where they are. Add
+> blood, smoke, threads, clips or gauze only if they are clearly visible. Small white text at the edge (ID, Name, CVP,
+> date, time) is the camera's display and not printed on an instrument: leave it out. Mention only what is in the picture,
+> never what is missing. Do not say that this is an image or an operation: the first word names an instrument or an organ.
+> If the picture is not from inside the body, say what it shows.
+
+The old and the new caption are stored together and searched as one vector, the mean of the two, which did better than
+the new ones alone. What it brought, on page 1 of a search with picture and captions:
+
+| | before | with both |
+|---|---|---|
+| MVK, descriptions written by people (81) | 46% | 51% |
+| MVK, descriptions written by an AI (92) | 32% | 38% |
+| LHE, long texts (30) | 8% | 8% |
+
+So MVK got a little better, just short of what we would bet on (the captions on their own clearly did), and LHE did not
+move at all. We tried four prompts and three model sizes, up to 32B. Surgery is hard to put into words, who knew.
+`keyframe_caption.model` says which captions a keyframe has.
+
 If you find yourself with time to burn before the competition, you can go back and fill in the rest:
 
 ```bash 
@@ -1707,7 +1779,8 @@ temporal DP, the RRF arithmetic, both OCR backend adapters, the dataset layout a
 contribute, check `video:`, `tag:`, combined `text:` + `said:`, MVK recordings and the dataset restriction against
 whatever corpus is loaded, run the temporal cases end to end, `EXPLAIN` the ANN query to confirm the planner really picks HNSW rather than quietly
 falling back to a sequential scan, race two ASR runs for one video, and exercise the whole DRES/AVS submission path
-against the mock server below.
+against the mock server below. The AI picks are tested with stand-ins (`tests/fake_ai.py`), so the tests
+cost nothing.
 
 If the integration ones skip rather than run, that means the services are not up , they need the database, the worker
 on 5000, the backend on 8000 and the mock DRES on 8080. The keyframes-on-disk one also skips when `CLIMB_MEDIA_DIR`
@@ -1888,10 +1961,104 @@ Categories and types are the ones from the organizers' "VBS Logging" description
 PeskaVLP), `TEXT/caption`, `TEXT/OCR`, `TEXT/ASR`, `TEXT/metadata`, `IMAGE/globalFeatures` (Find similar),
 `BROWSING/rankedList` and so on. A few things had no name there, so we made some up, and the organizers want to hear
 about those: `FILTER/dataset`, `FILTER/videoId`, `FILTER/excludeVideo`, `FILTER/OCR`, `BROWSING/queryHistory`,
-`COOPERATION/hint`, `/team`, `/avsSession`, `/teamSubmissions`, `OTHER/textInput`, `/sources`, `/task`, `/submission`,
+`BROWSING/aiPicks`, `COOPERATION/hint`, `/team`, `/avsSession`, `/teamSubmissions`, `OTHER/textInput`, `/aiPicks`, `/sources`, `/task`, `/submission`,
 and `fusion` as the `sortType` when more than one of them ranked the list. The whole mapping is one table, `ACTIONS` in
 `backend/interactionLog.js`. A new button gets a line there and a `logAction(...)` in the frontend, and a test complains
 if you forget the first one.
+
+##### 2.8 AI picks
+
+What they do is under [AI picks](#ai-picks). Which AI does it is up to you: `CLIMB_AI_PICKS` in `.env` names a source,
+and a source is one small file in `backend/ai/sources/`. Everything else (the search, the sheets, the two looks, the row)
+is the same for all of them.
+
+| `CLIMB_AI_PICKS` | who is asked |
+|---|---|
+| left out | nobody, there are no AI picks |
+| `local` | a model on a server of your own: Ollama, vLLM, LM Studio, llama.cpp, or anything else with the OpenAI chat API and a model that takes pictures |
+| `codex`/`claude` | the Codex/Claude Code command line tool, with the login of the machine |
+
+**Qwen on your own machine**, here with [Ollama](https://ollama.com):
+
+1. `npm install` in `backend/` (new: `sharp`, which draws the frames onto numbered sheets).
+2. `ollama pull qwen3-vl:8b-instruct` (6 GB). Take an `instruct` one: the plain `qwen3-vl:8b` thinks before every answer,
+   and you do not have the time.
+3. Start it with room for all the pictures: `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`. Its usual 4096 tokens are too few
+   for the second look, which shows up to 50 frames at once.
+4. In `.env`, then restart the backend. It says which models it asks:
+
+```text:
+CLIMB_AI_PICKS=local
+CLIMB_AI_MODEL=qwen3-vl:8b-instruct
+```
+
+You want a GPU for this: on a laptop's CPU a single sheet takes a minute or more, and a V3C check has 20 of them. And do
+not go too small. The 2B reads the numbers just fine, then gives every single frame a 5.
+
+**Qwen on somebody else's GPU**, here with [vLLM](https://docs.vllm.ai) on a server you can reach with ssh:
+
+```bash
+# on the server
+vllm serve Qwen/Qwen3-VL-8B-Instruct --host 127.0.0.1 --port 8100 --max-model-len 32768
+# on the laptop, as long as you search
+ssh -N -L 8100:localhost:8100 you@gpu-server
+```
+
+```text:
+CLIMB_AI_PICKS=local
+CLIMB_AI_URL=http://localhost:8100/v1
+CLIMB_AI_MODEL=Qwen/Qwen3-VL-8B-Instruct
+CLIMB_AI_PARALLEL=8
+```
+
+**Frames of the results and your text go to whoever you name there.** With `local` and a server on your machine they stay
+on it, with a server elsewhere they go there, with `codex`/`claude` they go to its provider. With nothing set nothing
+goes anywhere. A source with a login counts towards the limits of that plan, and a plan is for one person, not for the
+team.
+
+How it works: for LHE it takes the best 2,500 results, one per 20 seconds of video, for the others the best 500. The
+first look scores them all, 25 thumbnails to a sheet, the second compares the best 50 or 25 in full size with every
+detail of the text and gives the percentages. That makes three jobs, and each can have a model of its own: a quick one
+for the many sheets, a stronger one for those of LHE, where a wrong first look costs the most, and the best one you have
+for the comparison:
+
+```text:
+CLIMB_AI_MODEL_FAST=qwen3-vl:4b-instruct
+CLIMB_AI_MODEL_STRONG=qwen3-vl:8b-instruct
+CLIMB_AI_MODEL_BEST=qwen3-vl:32b-instruct
+```
+
+A job can also go to another source, `CLIMB_AI_MODEL_BEST=local:qwen3-vl:32b-instruct` for example. The rest, if you
+need it:
+
+| | what it does | left out |
+|---|---|---|
+| `CLIMB_AI_URL` | where the server of `local` is | `http://localhost:11434/v1` (Ollama) |
+| `CLIMB_AI_KEY` | its key, if it wants one | none |
+| `CLIMB_AI_OPTIONS` | JSON that is added to every question to it, `{"temperature":0}` for example | nothing |
+| `CLIMB_AI_PARALLEL` | how many questions run at once. A command line tool is a process of its own for each | 2 for `local`, 5/10 for `codex`/`claude` |
+| `CLIMB_AI_SHEET` | thumbnails per side of a sheet. Smaller sheets are easier to read, but there are more of them | 5 |
+| `CLIMB_AI_SHEETS` | sheets per question | 1 for `local`, 5 for `codex`/`claude` |
+| `CLIMB_AI_TIMEOUT` | seconds until a question is given up | 300 for `local`, 180/120 for `codex`/`claude` |
+
+If something is missing (no server, no such model, no command), the line above the results says so, and CLIMB searches on
+without it. The API is `/climb/ai-picks`, runs are kept in memory until the backend stops.
+
+**An AI of your own** is one more file in `backend/ai/sources/`, its name is what goes into `CLIMB_AI_PICKS`:
+
+```js
+module.exports = {
+    models: {fast: "qwen3-vl:4b-instruct", strong: "qwen3-vl:8b-instruct", best: "qwen3-vl:32b-instruct"},
+    parallel: 4, sheetSide: 5, sheetsPerQuestion: 1, timeout: 120,
+    names: ["Qwen"], // taken out of error messages before they reach the screen
+    async ask({model, system, parts, signal, timeout}) {
+        // parts: {text} and {jpeg: Buffer}, in order. Ask your model, then return what it said:
+        return '{"frames": {"12": 80, "31": 5}}';
+    }
+};
+```
+
+That is all of it. The head of `backend/ai/index.js` has the optional parts (is it there, is its limit used up).
 
 ### 3. Frontend
 
