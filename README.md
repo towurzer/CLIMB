@@ -560,6 +560,7 @@ video_processing/
         016_tag_functions_schema_qualified.sql # so a dump restores
         017_transcript_segment_unique.sql      # one segment per time range of a video
         018_ann_centre.sql                     # the average vector that caption and transcript codes are taken from
+        019_ann_code.sql                       # the function the vector indexes are built on
     src/
         config.py              # Settings
         custom_logger.py       # Logging utilities
@@ -572,6 +573,7 @@ video_processing/
             retrievers.py      # the signals, plus the Scope every one of them filters by
             temporal.py        # `A >> B` chains: linking stages across time
             widen.py           # the background search that keeps a sequence growing
+            codes.py           # the 1-bit codes of all vectors in memory, compared one by one
             fusion.py          # reciprocal rank fusion
             moments.py         # the best moments of a video, and one card per video
             engine.py          # ties them together
@@ -1458,8 +1460,38 @@ Postgres will quietly read all 5.3 million captions instead.
 It has to be a *binary quantized* index for these two as well, and not only for the 5x size saving. `embedding` is a
 dimensionless `halfvec` column so one column can carry every model, and an index on the typmod cast
 `embedding::halfvec(768)` is one Postgres will happily build and then never once match against the identical
-expression in a query. `binary_quantize()` is a real function call, so the expressions match. Ask how long that took
+expression in a query. A real function call matches, so the index is built on one, `ann_code()`. Ask how long that took
 to work out sometime.
+
+Why a function of our own: Postgres insists on computing that expression again for every candidate the index hands it,
+then throws the result away. For that it fetched 4000 full vectors per signal from the SSD, one after the other.
+`ann_code()` says "don't bother" while the index provides the order. The exact sort at the end really does need the
+vectors, so it gets them over 16 connections at once (`CLIMB_VECTOR_READERS`), which an SSD likes a lot better: 0.2 s
+instead of up to 1.4. On all of V3C, on the laptop, a text nobody searched before went from about 3 s to 2.3-2.6. What was
+left is the index itself, which does not fit into 16GB next to the language models and gets read from the SSD in pieces.
+
+##### The codes in memory
+
+So the search service does not use the index either, if it can help it. The links between the vectors are what makes an
+HNSW index big. The bits alone are 128 bytes per vector, 1.6 GB for every picture, caption and transcript we have, so
+`main.py serve` keeps them in its own memory and compares your query with **all** 5.3 million of them, one by one
+(`retrieval/codes.py`). That sounds like the stupid way to do it and takes 0.08 s. Nothing needs to be skipped, no SSD is
+involved, and the exact sort afterwards is the same as before.
+
+| new text in V3C, 16GB laptop       | median | 90% under |
+|------------------------------------|--------|-----------|
+| the index, as it was               | 3.2 s  | 5-6 s     |
+| `ann_code()` and 16 connections    | 2.5 s  | 3.8 s     |
+| codes in memory                    | 1.0 s  | 1.4 s     |
+
+Of that second, 0.4 to 0.6 is encoding your words. The same text a second time takes 0.3 s.
+
+- The first start reads the codes out of the database (46 s on the laptop) and saves them in ```work/codes/``` (1.7 GB),
+  every start after that needs a second or two for them. It happens in the background, so you can search in the meantime.
+- **The index is the spare wheel**, so do build it. It answers while the codes are loading, and as soon as anything in the
+  tables changes, because then the codes are out of date. The service says so in its log. After loading new data,
+  restart it.
+- Not enough memory? `CLIMB_CODES_IN_MEMORY=off` in `.env`, and it is all index again.
 
 #### 1.9 How searching actually works
 
@@ -1651,11 +1683,15 @@ dropdown, sharing the same setting, so switching to MVK there lists only the MVK
 It also changes *how* MVK and LHE are searched. All three collections share one index, and keeping only the MVK rows
 of its top 4000 worked fine for underwater queries (they land in MVK anyway) and terribly for everything else: "a
 person" with MVK selected kept a median of 43 of its 4000 candidates, sometimes none. So a collection with at most
-300,000 keyframes (`CLIMB_EXACT_COLLECTION_MAX_KEYFRAMES`; MVK has 83k, LHE 149k, V3C's 1.35M stays on the index) is
+300,000 keyframes (`CLIMB_EXACT_COLLECTION_MAX_KEYFRAMES`; MVK has 83k, LHE 149k, V3C is far too big) is
 searched by exact distance over all of it, which also removes the binary index's own loss (recall@48 against exact was
 0.70 on LHE). Exact costs 250 ms per signal for MVK and 570 ms for LHE on the laptop, so the retrievers of a search now
 run side by side, each on a database connection of its own (`CLIMB_RETRIEVER_CONNECTIONS`, 4; 1 brings back one after
 another): the three exact scans of an LHE search took 0.7 s that way instead of 1.3 s.
+
+V3C could lose the same way, only rarely: "discus throw" found nothing at all by caption, because LHE's captions had
+taken all 4000 places. The codes in memory (1.8) know which video they belong to, so there the 4000 candidates all come
+from the dataset, and the videos, you asked for.
 
 The quotes are optional , the colon is what makes it an operator, and a space after it is fine. Unquoted, the phrase
 runs to the end of the stage or to the next operator, so `text:BANK said:we are live` is two phrases and
@@ -1785,6 +1821,9 @@ cost nothing.
 If the integration ones skip rather than run, that means the services are not up , they need the database, the worker
 on 5000, the backend on 8000 and the mock DRES on 8080. The keyframes-on-disk one also skips when `CLIMB_MEDIA_DIR`
 is not there, so plug the drive in if it lives on one.
+
+The ASR tests write a video of their own into the database and take it out again. The worker notices, drops its codes and
+goes on with the index (1.8), so restart it after a test run.
 
 ### 2. Backend
 

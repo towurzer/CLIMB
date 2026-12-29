@@ -142,6 +142,16 @@ class Config:
     # (db/pool.py); 1 runs them one after another on the request's connection. The three exact scans
     # of an LHE search took 1,334 ms one after another and 709 ms in parallel on the laptop.
     RETRIEVER_CONNECTIONS: int = int(os.getenv("CLIMB_RETRIEVER_CONNECTIONS") or 4)
+    # How many connections read the full vectors of the candidates side by side, all signals together;
+    # 1 lets every retriever read its own alone. 4000 vectors from the laptop's SSD: 620-1360 ms one
+    # after another, 137-270 ms with 16 (EXPERIMENTS.md, 2026-12-29).
+    VECTOR_READERS: int = int(os.getenv("CLIMB_VECTOR_READERS") or 16)
+    # Whether the search service keeps the 1-bit codes of all vectors in its own memory (retrieval/codes.py),
+    # 1.6 GB for all of V3C, and finds the candidates there instead of in the HNSW index. `off` for a
+    # machine that does not have the memory.
+    CODES_IN_MEMORY: bool = (os.getenv("CLIMB_CODES_IN_MEMORY") or "on").strip().lower() not in ("off", "0", "false", "no")
+    # Threads that compare them. All signals of a search share these.
+    CODE_THREADS: int = int(os.getenv("CLIMB_CODE_THREADS") or min(6, max(1, (os.cpu_count() or 2) // 2)))
     # ts_rank_cd with normalisation 32 is in (0,1). The floor stops OCR noise that happens to
     # spell a real word from being promoted by the heavy lexical weight below. Tune with WP9.
     OCR_MIN_RANK: float = float(os.getenv("CLIMB_OCR_MIN_RANK") or 0.01)

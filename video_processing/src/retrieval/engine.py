@@ -11,13 +11,15 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
 import custom_logger
 from config import Config
-from db.pool import ConnectionPool
+from db.pool import ConnectionPool, ParallelReader
 from pipeline import device, visual_models
 from pipeline.embed import vector_counts
 from retrieval import fusion, moments, query_parser, retrievers, temporal, widen
+from retrieval.codes import CodeStore
 from retrieval.retrievers import Scope
 
 SELECT_MODEL = "SELECT model_id, name, dims FROM embedding_model WHERE name = %s;"
@@ -288,6 +290,11 @@ class SearchEngine:
         workers = self.conf.RETRIEVER_CONNECTIONS
         self.pool = ConnectionPool(workers) if workers > 1 else None
         self._retriever_threads = ThreadPoolExecutor(workers) if workers > 1 else None
+        # The full vectors of a foreground search. The background search reads its own alone, so
+        # nobody waits for it.
+        readers = self.conf.VECTOR_READERS
+        self.lookup = retrievers.Lookup(ParallelReader(readers) if readers > 1 else None)
+        self.background_lookup = retrievers.Lookup()
         # The background search: its own connections and threads so a foreground search never
         # queues behind it, one rung at a time, and a new query of a client stops its old one.
         workers = self.conf.WIDEN_CONNECTIONS
@@ -367,6 +374,23 @@ class SearchEngine:
             self.text_model = {"model_id": model_id, "dims": dims, "tokenizer": tokenizer,
                                "model": model.to(self.device).eval()}
             self.logger.info(f"Loaded {name} ({dims}d) on {self.device}")
+
+    def load_codes(self):
+        """
+        Has the codes of the vectors read into memory, in the background; searches use the index until
+        they are there. Not part of the constructor: a script with an engine of its own can do without
+        another 1.6 GB. The domain models have no use for it, their collections are ranked exactly.
+        """
+        if not self.conf.CODES_IN_MEMORY:
+            return
+        wanted = [("keyframe_embedding", self.visual_model)] if self.visual_model else []
+        if self.text_model:
+            wanted += [("caption_embedding", self.text_model), ("transcript_embedding", self.text_model)]
+        store = CodeStore([(table, model["model_id"], model["dims"]) for table, model in wanted],
+                          Path(self.conf.WORK_DIR) / "codes", self.conf.CODE_THREADS)
+        self.lookup = self.lookup._replace(codes=store)
+        self.background_lookup = retrievers.Lookup(codes=store)
+        store.load_in_background()
 
     @property
     def ready(self) -> bool:
@@ -783,7 +807,7 @@ class SearchEngine:
                                lambda: self.embed_query_visual(parsed.free_text, visual_spec))
                 run("visual", lambda conn: retrievers.visual(
                     conn, vector, visual_spec["model_id"], visual_spec["dims"],
-                    scope, depth, oversample))
+                    scope, depth, oversample, self.lookup))
             # The collection's own model, searching the same keyframes in its own space; its
             # ranking fuses with SigLIP2's like any other signal. Its tickbox is its signal name.
             if domain and enabled(domain["signal"]):
@@ -791,7 +815,7 @@ class SearchEngine:
                                       lambda: self.embed_query_visual(parsed.free_text, domain))
                 run(domain["signal"], lambda conn: retrievers.visual(
                     conn, domain_vector, domain["model_id"], domain["dims"], scope, depth,
-                    oversample))
+                    oversample, self.lookup))
 
             tokens, named = query_parser.ocr_terms(parsed.free_text)
             if tokens and enabled("ocr"):
@@ -808,11 +832,11 @@ class SearchEngine:
                 if enabled("caption"):
                     run("caption", lambda conn: retrievers.caption(
                         conn, text_vector, self.text_model["model_id"],
-                        self.text_model["dims"], scope, depth, oversample))
+                        self.text_model["dims"], scope, depth, oversample, self.lookup))
                 if enabled("transcript"):
                     run("transcript", lambda conn: retrievers.transcript(
                         conn, text_vector, self.text_model["model_id"],
-                        self.text_model["dims"], scope, depth, oversample))
+                        self.text_model["dims"], scope, depth, oversample, self.lookup))
                 if enabled("info"):
                     run("info", lambda conn: retrievers.info(
                         conn, text_vector, self.text_model["model_id"],
@@ -1226,11 +1250,13 @@ class SearchEngine:
                 lists.append(list(stage_scope.only))
             if "visual" in found:
                 jobs.append((len(lists), lambda c, v=found["visual"], s=stage_scope:
-                             retrievers.visual(c, v, visual["model_id"], visual["dims"], s, depth)))
+                             retrievers.visual(c, v, visual["model_id"], visual["dims"], s, depth,
+                                               lookup=self.background_lookup)))
                 lists.append([])
             if "text" in found and (allowed is None or "caption" in allowed):
                 jobs.append((len(lists), lambda c, v=found["text"], s=stage_scope:
-                             retrievers.caption(c, v, text["model_id"], text["dims"], s, depth)))
+                             retrievers.caption(c, v, text["model_id"], text["dims"], s, depth,
+                                                lookup=self.background_lookup)))
                 lists.append([])
 
         frames = {position: [keyframe for _, keyframe in ranked]
@@ -1258,7 +1284,7 @@ class SearchEngine:
                       collection=collection or None,
                       small_collection=self._small_collection(collection or None))
         pairs = retrievers.similar_to_keyframe(
-            conn, keyframe_id, spec["model_id"], spec["dims"], scope, top_k)
+            conn, keyframe_id, spec["model_id"], spec["dims"], scope, top_k, lookup=self.lookup)
         timings = {"similar": round((time.monotonic() - started) * 1000, 1)}
 
         fused = [fusion.FusedResult(keyframe_id=kf, scene_id=scene_id, score=1.0 / (rank + 1),

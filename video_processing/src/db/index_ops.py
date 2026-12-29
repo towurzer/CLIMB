@@ -29,12 +29,12 @@ ANN_INDEX_PREFIX = "keyframe_embedding_m"
 # at 14k rows and fatal at V3C's millions, so they are built the same way now -- and searched the
 # same way too, oversample on the binary index then rerank exact (see retrieval/retrievers.py).
 #
-# It has to be binary_quantize() rather than a plain halfvec index, and not only for the 5x size
+# It has to be the binary code rather than a plain halfvec index, and not only for the 5x size
 # saving: `embedding` is a dimensionless halfvec column so that one column can carry every model,
 # and an index on the typmod cast `embedding::halfvec(768)` is one Postgres will build and then
-# never match against the identical expression in a query. The binary_quantize() call is a real
-# function, so the expressions match and the planner uses it. (measured: 6 ms indexed against
-# 11-20 ms scanning, on a table small enough that the scan should have been winning)
+# never match against the identical expression in a query. A function call matches, and the planner
+# uses it. (measured: 6 ms indexed against 11-20 ms scanning, on a table small enough that the scan
+# should have been winning)
 ANN_TABLES = ("keyframe_embedding", "caption_embedding", "transcript_embedding")
 
 # Tables whose codes are sign(x - centre), centre being the average of their vectors.
@@ -48,10 +48,14 @@ ANN_TABLES = ("keyframe_embedding", "caption_embedding", "transcript_embedding")
 CENTRED_TABLES = ("caption_embedding", "transcript_embedding")
 CENTRE_SAMPLE_ROWS = 100_000
 
-# What the index stores and what a query is turned into. Postgres only uses the index when the
-# query's expression is the index's, the centre included.
+# What a query is turned into.
 PLAIN_CODE = "binary_quantize({vector}::halfvec({dims}))::bit({dims})"
 CENTRED_CODE = "binary_quantize({vector}::halfvec({dims}) - {centre}::halfvec({dims}))::bit({dims})"
+
+# What the index stores, the same codes from a function of our own that need not be computed again
+# for the rows the index returns (migration 019). Postgres only uses the index when the query orders
+# by exactly this, the centre included; NULL is the centre of plain codes.
+STORED_CODE = "ann_code({vector}, {centre}::halfvec)::bit({dims})"
 
 CREATE_ANN_INDEX = """
     CREATE INDEX {name} ON {table}
@@ -81,12 +85,20 @@ SELECT_MODELS_WITH_ROWS = """
 
 
 def ann_index_name(model_id: int, table: str = "keyframe_embedding") -> str:
-    return f"{table}_m{model_id}_{'cbq' if table in CENTRED_TABLES else 'bq'}_hnsw"
+    return f"{table}_m{model_id}_code_hnsw"
 
 
-def plain_index_name(model_id: int, table: str) -> str:
-    """The index of a table in CENTRED_TABLES before its codes were centred."""
-    return f"{table}_m{model_id}_bq_hnsw"
+def older_index_names(model_id: int, table: str) -> tuple:
+    """
+    The indexes from before ann_code(), over PLAIN_CODE and CENTRED_CODE. A search uses them until
+    `index build` has put the new one in their place.
+    """
+    return f"{table}_m{model_id}_bq_hnsw", f"{table}_m{model_id}_cbq_hnsw"
+
+
+def has_ann_index(cur, table: str, model_id: int) -> bool:
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL", (ann_index_name(model_id, table),))
+    return cur.fetchone()[0]
 
 
 def ann_centre(cur, table: str, model_id: int):
@@ -220,7 +232,7 @@ def outdated_ann_indexes(conn):
             if _built_options(conn, ann_index_name(model_id, table)) != _ann_options(table)]
 
 
-def _measure_centre(conn, table, model_id, dims):
+def measure_centre(conn, table, model_id, dims):
     with conn.cursor() as cur:
         cur.execute(f"SELECT count(*) FROM {table}")
         share = min(100.0, 100.0 * CENTRE_SAMPLE_ROWS / cur.fetchone()[0])
@@ -238,9 +250,9 @@ def _build_ann_index(conn, index, table, model_id, dims, logger):
     Builds an index under a temporary name and then puts it in the old one's place, together with
     the centre queries have to subtract. Searches use the old index until that moment.
     """
-    centre = _measure_centre(conn, table, model_id, dims) if table in CENTRED_TABLES else None
-    code = (PLAIN_CODE if centre is None else CENTRED_CODE).format(
-        vector="embedding", dims=dims, centre=f"'{centre}'")
+    centre = measure_centre(conn, table, model_id, dims) if table in CENTRED_TABLES else None
+    code = STORED_CODE.format(vector="embedding", dims=dims,
+                              centre="NULL" if centre is None else f"'{centre}'")
     building = f"{index}_new"
     with conn.cursor() as cur:
         cur.execute(f"DROP INDEX IF EXISTS {building};")  # of a build that was interrupted
@@ -248,7 +260,7 @@ def _build_ann_index(conn, index, table, model_id, dims, logger):
     _create_index(conn, CREATE_ANN_INDEX.format(name=building, table=table, code=code,
                                                 model_id=model_id, **_ann_options(table)), logger)
     with conn.cursor() as cur:
-        for old in {index, plain_index_name(model_id, table)}:
+        for old in (index, *older_index_names(model_id, table)):
             cur.execute(f"DROP INDEX IF EXISTS {old};")
         cur.execute(f"ALTER INDEX {building} RENAME TO {index};")
         if centre is not None:
@@ -295,7 +307,7 @@ def drop_indexes(conn, ann=True, text=True):
     targets = []
     if ann:
         targets.extend(name for table in ANN_TABLES for m in embedded_models(conn, table)
-                       for name in {ann_index_name(m[0], table), plain_index_name(m[0], table)})
+                       for name in (ann_index_name(m[0], table), *older_index_names(m[0], table)))
     if text:
         targets.extend(name for name, _ in TEXT_INDEXES)
 

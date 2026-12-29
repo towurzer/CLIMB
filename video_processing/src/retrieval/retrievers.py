@@ -13,7 +13,17 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from config import Config
-from db.index_ops import CENTRED_CODE, PLAIN_CODE, ann_centre
+from db.index_ops import CENTRED_CODE, PLAIN_CODE, STORED_CODE, ann_centre, has_ann_index
+
+
+class Lookup(NamedTuple):
+    """
+    What makes the vector searches fast, both optional: `readers` (db.pool.ParallelReader) read the
+    full vectors for the exact sort side by side, `codes` (retrieval.codes.CodeStore) finds the
+    candidates in memory instead of in the index.
+    """
+    readers: object = None
+    codes: object = None
 
 
 @dataclass(frozen=True)
@@ -94,18 +104,26 @@ ANN_SQL = """
 
 
 class Ann(NamedTuple):
-    """The ANN statement of one vector table, for plain and for centred codes (db/index_ops.py)."""
+    """
+    The ANN statement of one vector table, for plain and for centred codes (db/index_ops.py), and
+    the same two for an index an older CLIMB has built.
+    """
     table: str
     plain: str
     centred: str
+    older_plain: str
+    older_centred: str
 
     @classmethod
     def over(cls, table, key):
-        def sql(code):
-            stored, query = (code.format(vector=vector, dims="%(dims)s", centre="%(centre)s")
-                             for vector in ("embedding", "%(query)s"))
-            return ANN_SQL.format(key=key, table=table, stored=stored, query=query)
-        return cls(table, sql(PLAIN_CODE), sql(CENTRED_CODE))
+        def sql(stored, centre, query):
+            return ANN_SQL.format(
+                key=key, table=table,
+                stored=stored.format(vector="embedding", dims="%(dims)s", centre=centre),
+                query=query.format(vector="%(query)s", dims="%(dims)s", centre=centre))
+        return cls(table,
+                   sql(STORED_CODE, "NULL", PLAIN_CODE), sql(STORED_CODE, "%(centre)s", CENTRED_CODE),
+                   sql(PLAIN_CODE, None, PLAIN_CODE), sql(CENTRED_CODE, "%(centre)s", CENTRED_CODE))
 
     def statement(self, cur, model_id):
         """
@@ -113,18 +131,17 @@ class Ann(NamedTuple):
         centre belongs to the index, and `index build` can replace both while a worker runs.
         """
         centre = ann_centre(cur, self.table, model_id)
-        return (self.plain, {}) if centre is None else (self.centred, {"centre": centre})
+        plain, centred = ((self.plain, self.centred) if has_ann_index(cur, self.table, model_id)
+                          else (self.older_plain, self.older_centred))
+        return (plain, {}) if centre is None else (centred, {"centre": centre})
 
 
-# The trailing key is a tiebreak. Distances tie constantly, a top-2000 caption set had 888
-# distinct distances, and without it a parallel plan returns equals in whatever order it happened
-# to produce, so two identical searches came back in different orders.
+# The exact distances of the candidates. _ann_rerank sorts them, because several connections read them.
 RERANK_SQL = """
-    SELECT {key}
+    SELECT {key}, embedding::halfvec(%(dims)s) <=> %(query)s::halfvec(%(dims)s)
     FROM {table}
     WHERE {key} = ANY (%(ids)s)
-      AND model_id = %(model_id)s
-    ORDER BY embedding::halfvec(%(dims)s) <=> %(query)s::halfvec(%(dims)s), {key};
+      AND model_id = %(model_id)s;
 """
 
 # Exact distance over the embeddings of a handful of videos, for a Scope small enough to be exact.
@@ -330,37 +347,71 @@ def _expand_to_keyframes(conn, scene_rows, limit):
     return out
 
 
-def _ann_rerank(conn, ann, rerank_sql, query_vector, model_id, dims, oversample=None):
+def _ordered_by_the_index(cur, sql, params) -> bool:
+    """Whether Postgres takes the rows in the order of the index, instead of sorting them itself."""
+    cur.execute("EXPLAIN (FORMAT JSON, COSTS OFF) " + sql, params)
+    plan = cur.fetchone()[0][0]["Plan"]
+    return plan["Node Type"] == "Limit" and plan["Plans"][0]["Node Type"] == "Index Scan"
+
+
+def _ann_rerank(conn, ann, rerank_sql, query_vector, model_id, dims, oversample=None, scope=None,
+                lookup=Lookup()):
     """
-    Oversample on the binary index, then rerank the candidates against the full halfvec.
+    Oversample on the 1-bit codes, then rerank the candidates against the full halfvec.
 
     One implementation for all three vector tables. A second copy would drift, and the failure mode
     is a sequential scan nobody notices until the collection is large -- which is exactly what the
     caption and transcript retrievers were doing before they were routed through here.
+
+    The candidates come from the codes in memory, which are ranked inside `scope`, or while there are
+    none from the index, which answers for the whole table; the callers apply the scope in any case.
+
+    The full vectors do not fit into memory (14 GB per signal on all of V3C), so a new query reads
+    them from the disk. An SSD answers many reads at once much faster than one after another, so
+    `lookup.readers` do that; without them `conn` reads them alone.
     """
-    conf = Config()
-    depth = oversample or conf.ANN_OVERSAMPLE
+    depth = oversample or Config().ANN_OVERSAMPLE
     with conn.cursor() as cur:
-        cur.execute("SET LOCAL hnsw.ef_search = %s", (min(depth, conf.HNSW_EF_SEARCH_MAX),))
-        if depth > conf.HNSW_EF_SEARCH_MAX:
-            # ef_search cannot go above 1000, so a larger oversample is only honoured if the scan
-            # is allowed to continue past it. Without this, asking for 4000 candidates silently
-            # yields 1000. Relaxed order is fine: the rerank re-sorts by exact distance immediately afterwards.
-            cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
-            cur.execute("SET LOCAL hnsw.max_scan_tuples = %s", (conf.HNSW_MAX_SCAN_TUPLES,))
-        sql, extra = ann.statement(cur, model_id)
-        cur.execute(sql, {"model_id": model_id, "dims": dims, "query": query_vector,
-                          "oversample": depth, **extra})
-        ids = [row[0] for row in cur.fetchall()]
-        if not ids:
-            return []
-        cur.execute(rerank_sql, {"ids": ids, "model_id": model_id, "dims": dims,
-                                 "query": query_vector})
-        return [row[0] for row in cur.fetchall()]
+        codes = lookup.codes and lookup.codes.of(cur, ann.table, model_id)
+        ids = (codes.nearest(query_vector, depth, scope) if codes
+               else _candidates_of_the_index(cur, ann, query_vector, model_id, dims, depth))
+
+    def distances(own, part):
+        with own.cursor() as reading:
+            reading.execute(rerank_sql, {"ids": part, "model_id": model_id, "dims": dims,
+                                         "query": query_vector})
+            return reading.fetchall()
+
+    rows = lookup.readers.read(distances, ids) if lookup.readers else distances(conn, ids) if ids else []
+    # The id is a tiebreak. Distances tie constantly, a top-2000 caption set had 888 distinct ones,
+    # and without it two identical searches come back in different orders. NaN (a vector of zeros)
+    # goes last, where Postgres sorts it.
+    return [key for key, _ in sorted(rows, key=lambda row: (row[1] != row[1], row[1], row[0]))]
+
+
+def _candidates_of_the_index(cur, ann, query_vector, model_id, dims, depth) -> list:
+    conf = Config()
+    cur.execute("SET LOCAL hnsw.ef_search = %s", (min(depth, conf.HNSW_EF_SEARCH_MAX),))
+    if depth > conf.HNSW_EF_SEARCH_MAX:
+        # ef_search cannot go above 1000, so a larger oversample is only honoured if the scan
+        # is allowed to continue past it. Without this, asking for 4000 candidates silently
+        # yields 1000. Relaxed order is fine: the rerank re-sorts by exact distance immediately afterwards.
+        cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+        cur.execute("SET LOCAL hnsw.max_scan_tuples = %s", (conf.HNSW_MAX_SCAN_TUPLES,))
+    sql, extra = ann.statement(cur, model_id)
+    params = {"model_id": model_id, "dims": dims, "query": query_vector, "oversample": depth, **extra}
+    # Keeps Postgres from reading every candidate's vector just to compute its code again
+    # (migration 019). Never for a plan that sorts by the code.
+    if _ordered_by_the_index(cur, sql, params):
+        cur.execute("SET LOCAL climb.codes_in_index = on")
+    cur.execute(sql, params)
+    ids = [row[0] for row in cur.fetchall()]
+    cur.execute("SET LOCAL climb.codes_in_index = off")
+    return ids
 
 
 def _rank_vectors(conn, ann, rerank_sql, exact_sql, exact_collection_sql, query_vector,
-                  model_id, dims, scope, oversample=None):
+                  model_id, dims, scope, oversample=None, lookup=Lookup()):
     """
     Exact over the Scope's videos when they are few enough, else exact over its collection when
     that is small, the ANN path otherwise.
@@ -370,16 +421,16 @@ def _rank_vectors(conn, ann, rerank_sql, exact_sql, exact_collection_sql, query_
     elif scope.exact_collection:
         sql, params = exact_collection_sql, {"collection": scope.collection}
     else:
-        return _ann_rerank(conn, ann, rerank_sql, query_vector, model_id, dims, oversample)
+        return _ann_rerank(conn, ann, rerank_sql, query_vector, model_id, dims, oversample, scope, lookup)
     with conn.cursor() as cur:
         cur.execute(sql, {**params, "model_id": model_id, "dims": dims, "query": query_vector,
                           "limit": oversample or Config.ANN_OVERSAMPLE})
         return [row[0] for row in cur.fetchall()]
 
 
-def visual(conn, query_vector, model_id, dims, scope, limit, oversample=None):
+def visual(conn, query_vector, model_id, dims, scope, limit, oversample=None, lookup=Lookup()):
     ranked = _rank_vectors(conn, VISUAL_ANN, VISUAL_RERANK, VISUAL_EXACT, VISUAL_EXACT_COLLECTION,
-                           query_vector, model_id, dims, scope, oversample)
+                           query_vector, model_id, dims, scope, oversample, lookup)
     return _resolve_scenes(conn, ranked, scope, limit)
 
 
@@ -420,7 +471,8 @@ KEYFRAME_VECTOR = """
 """
 
 
-def similar_to_keyframe(conn, keyframe_id, model_id, dims, scope, limit, oversample=None):
+def similar_to_keyframe(conn, keyframe_id, model_id, dims, scope, limit, oversample=None,
+                        lookup=Lookup()):
     """
     Find-similar, using the same ANN path as a text search.
 
@@ -433,7 +485,7 @@ def similar_to_keyframe(conn, keyframe_id, model_id, dims, scope, limit, oversam
         row = cur.fetchone()
     if not row:
         return []
-    return visual(conn, row[0], model_id, dims, scope, limit + 1, oversample=oversample)
+    return visual(conn, row[0], model_id, dims, scope, limit + 1, oversample, lookup)
 
 
 UNCAPTIONED_KEYFRAMES = """
@@ -448,7 +500,7 @@ UNCAPTIONED_KEYFRAMES = """
 """
 
 
-def caption(conn, query_vector, model_id, dims, scope, limit, oversample=None):
+def caption(conn, query_vector, model_id, dims, scope, limit, oversample=None, lookup=Lookup()):
     """
     Every captioned keyframe ranks by its own caption; a keyframe without one inherits its shot's.
 
@@ -463,7 +515,7 @@ def caption(conn, query_vector, model_id, dims, scope, limit, oversample=None):
     """
     ranked = _rank_vectors(conn, CAPTION_ANN, CAPTION_RERANK, CAPTION_EXACT,
                            CAPTION_EXACT_COLLECTION, query_vector,
-                           model_id, dims, scope, oversample)
+                           model_id, dims, scope, oversample, lookup)
     rows = _resolve_scenes(conn, ranked, scope, limit)
     scene_ids = list({scene_id for scene_id, _ in rows})
     if not scene_ids:
@@ -493,7 +545,7 @@ def _with_uncaptioned_siblings(rows, uncaptioned, limit):
     return out[:limit]
 
 
-def transcript(conn, query_vector, model_id, dims, scope, limit, oversample=None):
+def transcript(conn, query_vector, model_id, dims, scope, limit, oversample=None, lookup=Lookup()):
     """
     Scenes that were on screen while something matching the query was being said.
 
@@ -504,7 +556,7 @@ def transcript(conn, query_vector, model_id, dims, scope, limit, oversample=None
     conf = Config()
     ranked = _rank_vectors(conn, ASR_ANN, ASR_RERANK, ASR_EXACT, ASR_EXACT_COLLECTION,
                            query_vector, model_id, dims, scope,
-                           oversample or conf.ASR_SEGMENT_LIMIT)
+                           oversample or conf.ASR_SEGMENT_LIMIT, lookup)
     if not ranked:
         return []
 

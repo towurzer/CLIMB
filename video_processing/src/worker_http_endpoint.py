@@ -40,6 +40,7 @@ async def lifespan(app: FastAPI):
                            f"build` for {', '.join(outdated)}.")
         conn.commit()
         search_engine = SearchEngine(conn)
+        search_engine.load_codes()
     else:
         logger.error("Could not connect to the database at startup.")
     yield

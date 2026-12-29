@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from db.pool import ConnectionPool
+from db.pool import ConnectionPool, ParallelReader
 from retrieval.engine import SearchEngine
 
 
@@ -155,3 +155,39 @@ def test_two_requests_never_share_a_connection():
     assert sorted(answers) == ["a", "b"]
     assert engine.held[0] is not engine.held[1]
     assert engine.held[0].rollbacks == engine.held[1].rollbacks == 1
+
+
+def test_ids_are_read_in_parts_side_by_side():
+    reader = ParallelReader(4, connect=FakeConn)
+    together = threading.Barrier(4, timeout=5)  # all four parts must be running at the same time
+    seen = []
+
+    def read(conn, part):
+        together.wait()
+        seen.append((conn, len(part)))
+        return [(i, -i) for i in part]
+
+    ids = list(range(1000, 0, -1))
+    rows = reader.read(read, ids)
+    assert sorted(rows) == [(i, -i) for i in range(1, 1001)]
+    assert len({id(conn) for conn, _ in seen}) == 4 and [n for _, n in seen] == [250] * 4
+
+
+def test_few_ids_are_not_split_up_and_none_ask_nobody():
+    reader, parts = ParallelReader(16, connect=FakeConn), []
+    reader.read(lambda conn, part: parts.append(len(part)) or [], range(150))
+    assert sorted(parts) == [50, 100]
+    assert reader.read(lambda conn, part: 1 / 0, []) == []
+
+
+def test_a_part_that_fails_fails_the_read():
+    """A ranking with a hole in it would look like a normal one."""
+    reader = ParallelReader(2, connect=FakeConn)
+
+    def read(conn, part):
+        if part[0] == 0:
+            raise RuntimeError("boom")
+        return part
+
+    with pytest.raises(RuntimeError):
+        reader.read(read, range(200))

@@ -211,6 +211,7 @@ def dispatch(args, conn=None):
         runner.purge(conn, collection=collection, keep_raw=keep_raw)
     elif args.command == "index":
         if args.action == "build":
+            run_migrations(conn)  # the indexes are built on a function one of them creates
             build_indexes(conn)
         elif args.action == "drop":
             drop_indexes(conn)
